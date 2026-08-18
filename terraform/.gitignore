@@ -1,0 +1,31 @@
+# Local .terraform directories (provider binaries, module cache, etc.)
+.terraform/
+.terraform.tfstate.lock.info
+
+# State files — never commit these, they can contain secrets.
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+
+# Crash logs
+crash.log
+crash.*.log
+
+# Real variable files may contain credentials — keep only the example.
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+!*.tfvars.example.json
+
+# Local override files.
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# CLI config (may contain tokens).
+.terraformrc
+terraform.rc
+
+# Saved plans (may contain resolved sensitive values).
+*.tfplan

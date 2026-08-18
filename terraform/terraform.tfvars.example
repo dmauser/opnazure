@@ -1,0 +1,32 @@
+# Copy this to `terraform.tfvars` and fill in values.
+
+# --- Required ---------------------------------------------------------------
+virtual_machine_name = "OPNsense"
+
+# --- Scenario switch --------------------------------------------------------
+# One of: "TwoNics", "Active-Active"
+scenario = "TwoNics"
+
+# --- Optional (defaults shown) ---------------------------------------------
+# resource_group_name  = "rg-opnazure"
+# location             = "eastus"
+# virtual_machine_size = "Standard_B2s"
+# virtual_network_name = "OPN-VNET"
+# vnet_address_space   = ["10.0.0.0/16"]
+# untrusted_subnet_cidr = "10.0.0.0/24"
+# trusted_subnet_cidr   = "10.0.1.0/24"
+# public_ip_address_sku = "Standard"
+# opn_version           = "26.1"
+# walinux_version       = "2.15.0.1"
+
+# --- Using an existing VNet -------------------------------------------------
+# existing_virtual_network         = "existing"
+# virtual_network_name             = "my-existing-vnet"
+# existing_vnet_resource_group_name = "network-rg"
+# existing_untrusted_subnet_name   = "Untrusted-Subnet"
+# existing_trusted_subnet_name     = "Trusted-Subnet"
+
+tags = {
+  project     = "opnazure"
+  managed_by  = "terraform"
+}
