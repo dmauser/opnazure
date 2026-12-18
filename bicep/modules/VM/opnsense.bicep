@@ -123,13 +123,15 @@ resource vmext 'Microsoft.Compute/virtualMachines/extensions@2023-07-01' = {
     type: 'CustomScriptForLinux'
     typeHandlerVersion: '1.5'
     autoUpgradeMinorVersion: false
-    settings:{
-      fileUris: [
-        '${OPNScriptURI}${ShellScriptName}'
-      ]
-    }
+    // No fileUris: CustomScriptForLinux 1.x (the only version supported on
+    // FreeBSD) crashes on Python >= 3.11 when post-processing downloaded files
+    // (open(..., 'rU')). The command downloads the script itself instead.
+    // The extension runs the command without a shell, hence the sh -c wrapper.
+    // Every argument is quoted so empty ones (e.g. ELB IP for TwoNics) keep
+    // their position; otherwise later arguments such as the password shift.
+    settings: {}
     protectedSettings: {
-      commandToExecute: 'sh ${ShellScriptName} ${ShellScriptObj.OpnScriptURI} ${ShellScriptObj.OpnVersion} ${ShellScriptObj.WALinuxVersion} ${ShellScriptObj.OpnType} ${!empty(ShellScriptObj.TrustedSubnetName) ? cidrHost(contains(trustedSubnet.properties, 'addressPrefixes') ? trustedSubnet.properties.addressPrefixes[0] : trustedSubnet.properties.addressPrefix, 0) : ''} ${!empty(ShellScriptObj.WindowsSubnetName) ? contains(windowsvmsubnet.properties, 'addressPrefixes') ? windowsvmsubnet.properties.addressPrefixes[0] : windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'} ${ShellScriptObj.publicIPAddress} ${ShellScriptObj.opnSenseSecondarytrustedNicIP} ${ShellScriptObj.OpnSensePasswordB64}'
+      commandToExecute: '/bin/sh -c \'fetch -q "${OPNScriptURI}${ShellScriptName}" && exec sh "${ShellScriptName}" "${ShellScriptObj.OpnScriptURI}" "${ShellScriptObj.OpnVersion}" "${ShellScriptObj.WALinuxVersion}" "${ShellScriptObj.OpnType}" "${!empty(ShellScriptObj.TrustedSubnetName) ? cidrHost(contains(trustedSubnet.properties, 'addressPrefixes') ? trustedSubnet.properties.addressPrefixes[0] : trustedSubnet.properties.addressPrefix, 0) : ''}" "${!empty(ShellScriptObj.WindowsSubnetName) ? contains(windowsvmsubnet.properties, 'addressPrefixes') ? windowsvmsubnet.properties.addressPrefixes[0] : windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'}" "${ShellScriptObj.publicIPAddress}" "${ShellScriptObj.opnSenseSecondarytrustedNicIP}" "${ShellScriptObj.OpnSensePasswordB64}"\''
     }
   }
 }

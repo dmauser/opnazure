@@ -62,8 +62,8 @@
             {
               "name": "AcceptFreeBSDTerms",
               "type": "Microsoft.Common.CheckBox",
-              "label": "Accept the FreeBSD 14.3 marketplace image terms in this subscription",
-              "toolTip": "OPNsense is installed on the FreeBSD 14.3 image published by The FreeBSD Foundation (thefreebsdfoundation / freebsd-14_3 / 14_3-release-amd64-gen2-zfs). Its terms must be accepted once per subscription. Leave checked to accept them during deployment (requires permission to deploy at subscription scope). Uncheck if they are already accepted or you accept them yourself with: az vm image terms accept --urn thefreebsdfoundation:freebsd-14_3:14_3-release-amd64-gen2-zfs:14.3.0",
+              "label": "Accept the FreeBSD 15.1 marketplace image terms in this subscription",
+              "toolTip": "OPNsense is installed on the FreeBSD 15.1 image (publisher freebsd / offer freebsd-15_1 / plan 15_1-release-amd64-gen2-zfs). Its terms must be accepted once per subscription. Leave checked to accept them during deployment (requires permission to deploy at subscription scope). Uncheck if they are already accepted or you accept them yourself with: az vm image terms accept --urn freebsd:freebsd-15_1:15_1-release-amd64-gen2-zfs:15.1.0",
               "defaultValue": true,
               "constraints": {
                 "required": false
@@ -122,8 +122,8 @@
               "name": "OpnVersion",
               "type": "Microsoft.Common.TextBox",
               "label": "OPNSense Version to deploy",
-              "toolTip": "OPNsense Releases. Latest: 26.1 Reference: https://docs.opnsense.org/releases.html",
-              "defaultValue": "26.1"
+              "toolTip": "OPNsense series to install, 26.7 or later (the VM uses FreeBSD 15.1, and an OPNsense series can only be installed on the FreeBSD major version it is built on). Latest: 26.7 Reference: https://docs.opnsense.org/releases.html",
+              "defaultValue": "26.7"
             },
             {
               "name": "WALinuxVersion",

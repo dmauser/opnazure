@@ -47,8 +47,8 @@ param OpnScriptURI string = 'https://raw.githubusercontent.com/dmauser/opnazure/
 @sys.description('Shell Script to be executed')
 param ShellScriptName string = 'configureopnsense.sh'
 
-@sys.description('OPN Version')
-param OpnVersion string = '26.1'
+@sys.description('OPNsense series to install (26.7 or later). The template uses the FreeBSD 15.1 image, and opnsense-bootstrap only installs a series built on the same FreeBSD major version.')
+param OpnVersion string = '26.7'
 
 @sys.description('Azure WALinux agent Version')
 param WALinuxVersion string = '2.15.0.1'
@@ -84,10 +84,19 @@ param AcceptFreeBSDTerms bool = true
 param TempPassword string = newGuid()
 
 // Variables
+// FreeBSD image constraints (see CLAUDE.md):
+// - opnsense-bootstrap only installs an OPNsense series built on the same
+//   FreeBSD major version (26.7 -> FreeBSD 15).
+// - Use a current minor release: on first boot the image runs freebsd-update
+//   before the Azure agent reports ready, and an old/EOL image has so many
+//   patches that VM provisioning times out (OSProvisioningTimedOut).
+// - The image's Python must still run CustomScriptForLinux 1.x (the only
+//   version supported on FreeBSD): it imports 'imp', removed in Python 3.12.
+//   FreeBSD 14.5 ships 3.12 and fails; FreeBSD 15.1 ships 3.11 and works.
 var freebsdImage = {
-  publisher: 'thefreebsdfoundation'
-  offer: 'freebsd-14_3'
-  sku: '14_3-release-amd64-gen2-zfs'
+  publisher: 'freebsd'
+  offer: 'freebsd-15_1'
+  sku: '15_1-release-amd64-gen2-zfs'
 }
 var TempUsername = 'azureuser'
 var OpnSensePasswordB64 = base64(OpnSensePassword)

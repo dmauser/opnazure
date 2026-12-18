@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-Azure IaC (Bicep) that deploys an OPNsense firewall by creating a FreeBSD 14.3 marketplace VM (`thefreebsdfoundation:freebsd-14_3:14_3-release-amd64-gen2-zfs`, matching OPNsense 26.1's FreeBSD base) and converting it in place with `opnsense-bootstrap` via a Custom Script Extension. End users deploy through the README's "Deploy to Azure" button, which loads `ARM/main.json` plus the portal wizard `bicep/uiFormDefinition.json` from the `master` branch on GitHub.
+Azure IaC (Bicep) that deploys an OPNsense firewall by creating a FreeBSD 15.1 marketplace VM (`freebsd:freebsd-15_1:15_1-release-amd64-gen2-zfs`) and converting it in place with `opnsense-bootstrap` via a Custom Script Extension. End users deploy through the README's "Deploy to Azure" button, which loads `ARM/main.json` plus the portal wizard `bicep/uiFormDefinition.json` from the `master` branch on GitHub.
 
 Two scenarios, selected by `scenarioOption`:
 - **TwoNics** – one OPNsense VM, untrusted NIC (with public IP) + trusted NIC.
@@ -26,7 +26,7 @@ az deployment group create   -g <rg> -f bicep/main.bicep -p bicep/main.parameter
 ```
 
 The template accepts the FreeBSD marketplace terms itself when `AcceptFreeBSDTerms` is true (default): `modules/marketplace/terms-read.bicep` reads the agreement at subscription scope and `terms-accept.bicep` PUTs it back (including its `signature`) with `accepted: true`, the same way `az vm image terms accept` does. The image is defined once in `main.bicep` (`freebsdImage`) and passed to the VM module. Manual equivalent:
-`az vm image terms accept --urn thefreebsdfoundation:freebsd-14_3:14_3-release-amd64-gen2-zfs:14.3.0`
+`az vm image terms accept --urn freebsd:freebsd-15_1:15_1-release-amd64-gen2-zfs:15.1.0`
 
 CI (`.github/workflows/`):
 - `bicepBuild.yml` – on push to `dev` touching `bicep/*`, compiles `bicep/*.bicep` into `ARM/`, copies parameters + `uiFormDefinition.json` into `ARM/`, and auto-commits ("Adding auto compiled bicep json"). **Never hand-edit `ARM/main.json`**; edit Bicep and let CI regenerate.
@@ -34,15 +34,25 @@ CI (`.github/workflows/`):
 
 Branch flow: work on `dev`, PR into `master`.
 
+## FreeBSD image and OPNsense version constraints
+
+These were found by test deployments (Dec 2026); check them before changing the image or `OpnVersion`:
+- `opnsense-bootstrap` only installs an OPNsense series built on the VM's FreeBSD **major** version ("Cannot bootstrap a FreeBSD N release"). OPNsense 26.7 is built on FreeBSD 15, so `OpnVersion` must be 26.7+ with the FreeBSD 15.1 image; 26.1 and older cannot be deployed.
+- The image must be a **current** minor release. On first boot it runs `freebsd-update` before the Azure agent reports ready; an EOL image (e.g. 14.3: 2,222 patches) exceeds Azure's ~20 min limit → `OSProvisioningTimedOut`.
+- FreeBSD only supports **CustomScriptForLinux 1.x** (`Microsoft.OSTCExtensions`, v2 is Linux-only). It imports `imp` (removed in Python 3.12 → FreeBSD 14.5 image fails at extension install) and opens downloaded files with mode `'rU'` (removed in Python 3.11). So: no `fileUris` (the command `fetch`es the script itself), and the image's Python must be < 3.12 (FreeBSD 15.1 ships 3.11).
+- The extension runs `commandToExecute` via `shlex.split` without a shell: shell syntax needs the `/bin/sh -c '...'` wrapper, and every script argument is double-quoted so empty values keep their position.
+
+Debugging a failed deployment: `az vm boot-diagnostics get-boot-log -g <rg> -n <vm>` (JSON string with escape codes) and `az vm get-instance-view -g <rg> -n <vm> --query "instanceView.extensions[0].statuses[0].message"`. The VM reboots ~1 min after the extension finishes; the WebGUI may answer briefly before that reboot.
+
 ## Architecture: how a deployment flows
 
 1. `bicep/main.bicep` creates NSG, VNet (if new), public IP, LBs (Active-Active only), then calls `modules/VM/opnsense.bicep` once (TwoNics) or twice (Secondary first, so its trusted NIC IP can be passed to Primary as the HA sync peer).
-2. `modules/VM/opnsense.bicep` builds the CustomScript `commandToExecute` (in `protectedSettings`) from `ShellScriptObj`. It resolves subnet prefixes itself by looking up the subnets as `existing` resources (handles both `addressPrefix` and `addressPrefixes`). Positional args passed to the script:
+2. `modules/VM/opnsense.bicep` builds the CustomScript `commandToExecute` (in `protectedSettings`; it fetches `${OpnScriptURI}${ShellScriptName}` and runs it) from `ShellScriptObj`. It resolves subnet prefixes itself by looking up the subnets as `existing` resources (handles both `addressPrefix` and `addressPrefixes`). Positional args passed to the script:
    `<OpnScriptURI> <OpnVersion> <WALinuxVersion> <Primary|Secondary|TwoNics> <TrustedGatewayIP> <WindowsSubnetPrefix|1.1.1.1/32> <ELB public IP> <Secondary trusted IP> <base64 password>`
    The trusted gateway is computed in Bicep with `cidrHost(prefix, 0)`; the script still accepts a subnet prefix there (older templates) and derives the gateway itself.
    Changing argument order requires updating both this module and `scripts/configureopnsense.sh`.
 3. On the VM, `scripts/configureopnsense.sh` fetches its other assets **from `OpnScriptURI` over HTTP**, not from the template package. That URI defaults to the `master` branch on GitHub, so script/config changes only take effect once on `master` or when `OpnScriptURI` is pointed at another branch (the deployment-checker workflows rewrite `master` → the PR head branch or the branch the workflow was run on).
-4. The script exits non-zero (failing the extension and the deployment) on a failed download, a missing role argument or a placeholder left unreplaced. It picks a config template, `sed`-replaces placeholders, copies it to `/usr/local/etc/config.xml`, then runs a patched `opnsense-bootstrap.sh` (`set -e` disabled, `reboot` → `shutdown -r +1`), installs WALinuxAgent from source, `bash` and `os-frr`, and adds Azure-specific fixes.
+4. The script exits non-zero (failing the extension and the deployment) on a failed download, a missing role argument, a placeholder left unreplaced, or when `opnsense-version` is missing after the bootstrap. It picks a config template, `sed`-replaces placeholders, copies it to `/usr/local/etc/config.xml`, then runs a patched `opnsense-bootstrap.sh` (`set -e` disabled, `reboot` → `shutdown -r +1`), installs WALinuxAgent from source, `bash` and `os-frr`, and adds Azure-specific fixes.
 
 ### Config XML templates (`scripts/`)
 `config.xml` (TwoNics), `config-active-active-primary.xml`, `config-active-active-secondary.xml` are full OPNsense configs with placeholders:

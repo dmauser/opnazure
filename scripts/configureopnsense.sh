@@ -243,6 +243,10 @@ sed -i "" "s/reboot/shutdown -r +1/g" opnsense-bootstrap.sh.in
 
 log "Running OPNsense bootstrap (version: ${OPN_VERSION})..."
 sh ./opnsense-bootstrap.sh.in -y -r "$OPN_VERSION"
+# The bootstrap's exit code is unreliable (set -e is patched out), so check the
+# result: it refuses e.g. a series built on a different FreeBSD major version.
+[ -x /usr/local/sbin/opnsense-version ] || die "OPNsense bootstrap failed (is ${OPN_VERSION} built on this FreeBSD major version?)."
+log "Installed: $(/usr/local/sbin/opnsense-version)"
 
 # ── Azure WALinuxAgent ────────────────────────────────────────────────────────
 log "Installing WALinuxAgent v${WA_LINUX_VERSION}..."
