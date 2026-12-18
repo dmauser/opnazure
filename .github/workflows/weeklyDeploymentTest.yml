@@ -1,0 +1,161 @@
+name: Weekly Deployment Test
+# Deploys every scenario (TwoNics / Active-Active x new / existing VNet) from the
+# published template (ARM/main.json, the one the "Deploy to Azure" button uses),
+# checks that the OPNsense WebGUI answers and accepts the deployment password,
+# and always deletes the test resource groups.
+#
+# Prerequisites
+# - AZURE_CREDENTIALS secret: service principal JSON for azure/login
+#   (https://github.com/Azure/login#login-with-a-service-principal-secret).
+#   It needs Contributor on the subscription: the template creates resource
+#   groups' content and accepts the FreeBSD image terms at subscription scope.
+# - vCPU quota for 12 B-series vCPUs in the test region (the 4 jobs run in parallel).
+#
+# GitHub runs scheduled workflows only from the default branch (master).
+
+on:
+  schedule:
+    # Every Tuesday at 23:00 UTC
+    - cron: "0 23 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-deployment-test
+  cancel-in-progress: false
+
+env:
+  LOCATION: eastus
+  TEMPLATE: ARM/main.json
+  PARAMETERS: ARM/main.parameters.json
+  VM_NAME: OPNsense
+  VNET: OPN-VNET
+  UNTRUSTED_SUBNET: Untrusted-Subnet
+  TRUSTED_SUBNET: Trusted-Subnet
+
+jobs:
+  deploy-and-test:
+    name: ${{ matrix.scenario }} (${{ matrix.vnet }} VNet)
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [TwoNics, Active-Active]
+        vnet: [new, existing]
+    env:
+      RG: opnazure-weekly-${{ github.run_id }}-${{ matrix.scenario }}-${{ matrix.vnet }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure login
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Generate the OPNsense password
+        run: |
+          PW="Wk$(openssl rand -hex 12)!"
+          echo "::add-mask::$PW"
+          echo "OPN_PASSWORD=$PW" >> "$GITHUB_ENV"
+
+      - name: Create resource group
+        run: |
+          az group create -n "$RG" -l "$LOCATION" --tags purpose=opnazure-weekly-test run="${{ github.run_id }}" -o none
+
+      - name: Create existing VNet
+        if: matrix.vnet == 'existing'
+        run: |
+          az network vnet create -g "$RG" -n "$VNET" --address-prefixes 10.0.0.0/16 -o none
+          az network vnet subnet create -g "$RG" --vnet-name "$VNET" -n "$UNTRUSTED_SUBNET" --address-prefixes 10.0.0.0/24 -o none
+          az network vnet subnet create -g "$RG" --vnet-name "$VNET" -n "$TRUSTED_SUBNET" --address-prefixes 10.0.1.0/24 -o none
+
+      - name: Deploy template
+        run: |
+          # Pass the custom password only when the template supports it, so the
+          # workflow also works with older templates (they keep 'opnsense').
+          EXTRA=()
+          if jq -e '.parameters.OpnSensePassword' "$TEMPLATE" > /dev/null; then
+            EXTRA+=(OpnSensePassword="$OPN_PASSWORD")
+          else
+            echo "OPN_PASSWORD=opnsense" >> "$GITHUB_ENV"
+            echo "::warning::Template has no OpnSensePassword parameter; testing the default password."
+          fi
+          az deployment group create -g "$RG" -n weekly-test \
+            -f "$TEMPLATE" -p "@$PARAMETERS" \
+            -p scenarioOption="${{ matrix.scenario }}" existingvirtualNetwork="${{ matrix.vnet }}" \
+               virtualMachineName="$VM_NAME" virtualNetworkName="$VNET" \
+               existingUntrustedSubnetName="$UNTRUSTED_SUBNET" existingTrustedSubnetName="$TRUSTED_SUBNET" \
+               DeployWindows=false "${EXTRA[@]}" \
+            --query properties.provisioningState -o tsv
+
+      - name: Show extension output on failure
+        if: failure()
+        run: |
+          for vm in $(az vm list -g "$RG" --query "[].name" -o tsv); do
+            echo "::group::$vm"
+            az vm get-instance-view -g "$RG" -n "$vm" \
+              --query "instanceView.extensions[0].statuses[0].message" -o tsv || true
+            echo "::endgroup::"
+          done
+
+      - name: Check WebGUI login
+        run: |
+          PIP=$(az network public-ip show -g "$RG" -n "$VM_NAME-PublicIP" --query ipAddress -o tsv)
+          if [ "${{ matrix.scenario }}" = "Active-Active" ]; then
+            URLS="https://$PIP:50443 https://$PIP:50444"
+          else
+            URLS="https://$PIP"
+          fi
+          cat > login.py <<'EOF'
+          """Usage: login.py <url> <password>. Exit 0 = login OK, 1 = rejected, 2 = unreachable."""
+          import http.cookiejar, re, ssl, sys, urllib.parse, urllib.request
+          url, pw = sys.argv[1].rstrip('/') + '/', sys.argv[2]
+          ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+          op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx),
+                                           urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+          try:
+              page = op.open(url, timeout=20).read().decode('utf-8', 'replace')
+              data = {'usernamefld': 'root', 'passwordfld': pw, 'login': '1'}
+              m = re.search(r'<input type="hidden" name="([^"]+)" value="([^"]+)"', page)
+              if m:
+                  data[m.group(1)] = m.group(2)
+              body = op.open(url, urllib.parse.urlencode(data).encode(), timeout=20).read().decode('utf-8', 'replace')
+          except Exception as e:
+              print('unreachable:', type(e).__name__, e); sys.exit(2)
+          sys.exit(1 if 'usernamefld' in body else 0)
+          EOF
+          rc=0
+          for url in $URLS; do
+            # The VM reboots into OPNsense about a minute after the deployment ends.
+            # Require two successful logins 2 minutes apart, within 20 minutes.
+            ok=0
+            for i in $(seq 1 40); do
+              if python3 login.py "$url" "$OPN_PASSWORD"; then
+                ok=$((ok + 1)); [ $ok -ge 2 ] && break; sleep 120
+              else
+                ok=0; sleep 30
+              fi
+            done
+            if [ $ok -ge 2 ]; then
+              echo "✅ $url: login with the deployment password works"
+            else
+              echo "::error::$url: no successful login within 20 minutes"; rc=1; continue
+            fi
+            if [ "$OPN_PASSWORD" != "opnsense" ]; then
+              if python3 login.py "$url" opnsense; then
+                echo "::error::$url: the default password 'opnsense' is still accepted"; rc=1
+              else
+                echo "✅ $url: default password rejected"
+              fi
+            fi
+          done
+          exit $rc
+
+      - name: Delete resource group
+        if: always()
+        run: |
+          az group delete -n "$RG" -y --no-wait || true
