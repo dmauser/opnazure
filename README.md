@@ -176,7 +176,7 @@ The *Deployment Checker* workflows do this automatically for the branch they run
 
 ## Automated tests
 
-The *Weekly Deployment Test* workflow runs every Tuesday at 23:00 UTC on `master` (and on demand from the Actions tab). It deploys `ARM/main.json` for TwoNics and Active-Active with new and existing VNets, checks that every WebGUI accepts the deployment password and rejects `opnsense`, and deletes its resource groups. It needs the `AZURE_CREDENTIALS` secret with Contributor on the subscription.
+The *Weekly Deployment Test* workflow runs every Tuesday at 23:00 UTC on `master` (and on demand from the Actions tab). It deploys `ARM/main.json` for TwoNics and Active-Active with new and existing VNets, checks that every WebGUI accepts the deployment password and rejects `opnsense`, and deletes its resource groups. It signs in to Azure with GitHub OIDC (no stored password): secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` of an Entra app with federated credentials for this repo and Contributor on the subscription. The monthly *Release Check* workflow (also on `master`) opens an issue when a newer OPNsense series or FreeBSD image is available.
 
 ## Updates
 

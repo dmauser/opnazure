@@ -1,7 +1,8 @@
 name: Deployment Checker - two-nics
 # Prerequisites
-# 1. Set up your AZURE CREDENTIALS SECRET as per : https://github.com/marketplace/actions/azure-login#configure-a-service-principal-with-a-secret
-# 2. Make sure the Service Principal has IAM Owner on the Resource Group you're deploying into.
+# 1. AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID secrets: an Entra app with GitHub
+#    federated credentials (OIDC) for this repo's branches / pull requests.
+# 2. The app needs Contributor on the subscription (the template accepts the FreeBSD image terms).
 
 on:
   #Run on Manual execution
@@ -28,6 +29,10 @@ on:
   #schedule:
     # At 11:00pm, every Tuesday week
   #  - cron: "0 23 * * 2"
+permissions:
+  contents: read
+  id-token: write
+
 env:
   RG: "Automation-Actions-OPNAZURE-two-nics-${{ github.run_number }}" #The resource group we're deploying to.
   Location: "eastus"
@@ -45,7 +50,6 @@ env:
   DeployWindows: false
   OpnScriptURI: "https://raw.githubusercontent.com/dmauser/opnazure/master/scripts/"
   DEPNAME: "Dep-OPNsense-two-nics-${{ github.run_number }}" #Deployment Name
-  AZCLIVERSION: 2.36.0 #Pinning to a specific AZ CLI version
 
 jobs:
   Validation:
@@ -62,8 +66,7 @@ jobs:
           echo "Param file path is: ${{ env.ParamFilePath }}"
           echo "Template file path is: ${{ env.TemplateFilePath }}"
           echo "Deployment name is ${{ env.DEPNAME }}"
-          echo "AZ cli version is ${{ env.AZCLIVERSION }}"
-
+          
       - name: Arm Parameter file check exists
         shell: pwsh
         run: |
@@ -77,26 +80,22 @@ jobs:
           }
 
       - name: Azure Login
-        uses: Azure/login@v1
+        uses: azure/login@v2
         with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
-          enable-AzPSSession: false
-          environment: azurecloud
-          allow-no-subscriptions: false
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Validate Infrastructure deployment
-        uses: Azure/cli@v1
-        with:
-          azcliversion: ${{ env.AZCLIVERSION }}
-          inlineScript: |
-            az group create -l '${{ env.Location }}' -g '${{ env.RG }}'
-            az network vnet create -g '${{ env.RG }}' -n '${{ env.VNET }}' --address-prefixes '${{ env.VNETAddress }}'
-            az network vnet subnet create -g '${{ env.RG }}' --vnet-name '${{ env.VNET }}' -n '${{ env.UntrustedSubnet }}' --address-prefixes '${{ env.UntrustedSubnetAddress }}'
-            az network vnet subnet create -g '${{ env.RG }}' --vnet-name '${{ env.VNET }}' -n '${{ env.TrustedSubnet }}' --address-prefixes '${{ env.TrustedSubnetAddress }}'
+        run: |
+          az group create -l '${{ env.Location }}' -g '${{ env.RG }}'
+          az network vnet create -g '${{ env.RG }}' -n '${{ env.VNET }}' --address-prefixes '${{ env.VNETAddress }}'
+          az network vnet subnet create -g '${{ env.RG }}' --vnet-name '${{ env.VNET }}' -n '${{ env.UntrustedSubnet }}' --address-prefixes '${{ env.UntrustedSubnetAddress }}'
+          az network vnet subnet create -g '${{ env.RG }}' --vnet-name '${{ env.VNET }}' -n '${{ env.TrustedSubnet }}' --address-prefixes '${{ env.TrustedSubnetAddress }}'
 
-            # Use the scripts from the branch being tested (PR head branch, or the branch the workflow was run on)
-            OpnScriptURI=$(echo '${{ env.OpnScriptURI }}' | sed -e "s_/master/_/${{ github.head_ref || github.ref_name }}/_")
-            az deployment group validate -g '${{ env.RG }}' -n '${{ env.DEPNAME }}' -f ${{ env.TemplateFilePath }} -p ${{ env.ParamFilePath }} -p scenarioOption=${{ env.scenarioOption }} -p existingvirtualNetwork=${{ env.existingvirtualNetwork }} -p existingUntrustedSubnetName=${{ env.UntrustedSubnet }} -p existingTrustedSubnetName=${{ env.TrustedSubnet }} -p DeployWindows=${{ env.DeployWindows }} -p OpnScriptURI=$OpnScriptURI
+          # Use the scripts from the branch being tested (PR head branch, or the branch the workflow was run on)
+          OpnScriptURI=$(echo '${{ env.OpnScriptURI }}' | sed -e "s_/master/_/${{ github.head_ref || github.ref_name }}/_")
+          az deployment group validate -g '${{ env.RG }}' -n '${{ env.DEPNAME }}' -f ${{ env.TemplateFilePath }} -p ${{ env.ParamFilePath }} -p scenarioOption=${{ env.scenarioOption }} -p existingvirtualNetwork=${{ env.existingvirtualNetwork }} -p existingUntrustedSubnetName=${{ env.UntrustedSubnet }} -p existingTrustedSubnetName=${{ env.TrustedSubnet }} -p DeployWindows=${{ env.DeployWindows }} -p OpnScriptURI=$OpnScriptURI
 
   Deploy:
     runs-on: ubuntu-latest
@@ -105,23 +104,19 @@ jobs:
       - uses: actions/checkout@v3
 
       - name: Azure Login
-        uses: Azure/login@v1
+        uses: azure/login@v2
         with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
-          enable-AzPSSession: false
-          environment: azurecloud
-          allow-no-subscriptions: false
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Deploy Infrastructure
         id: deployAks
-        uses: Azure/cli@v1
-        with:
-          azcliversion: ${{ env.AZCLIVERSION }}
-          inlineScript: |
-            # Use the scripts from the branch being tested (PR head branch, or the branch the workflow was run on)
-            OpnScriptURI=$(echo '${{ env.OpnScriptURI }}' | sed -e "s_/master/_/${{ github.head_ref || github.ref_name }}/_")
-            echo Executing: az deployment group create -g ${{ env.RG }} -n ${{ env.DEPNAME }} -f ${{ env.TemplateFilePath }} -p ${{ env.ParamFilePath }} -p scenarioOption=${{ env.scenarioOption }} -p existingvirtualNetwork=${{ env.existingvirtualNetwork }} -p existingUntrustedSubnetName=${{ env.UntrustedSubnet }} -p existingTrustedSubnetName=${{ env.TrustedSubnet }} -p DeployWindows=${{ env.DeployWindows }} -p OpnScriptURI=$OpnScriptURI --verbose
-            az deployment group create -g ${{ env.RG }} -n ${{ env.DEPNAME }} -f ${{ env.TemplateFilePath }} -p ${{ env.ParamFilePath }} -p scenarioOption=${{ env.scenarioOption }} -p existingvirtualNetwork=${{ env.existingvirtualNetwork }} -p existingUntrustedSubnetName=${{ env.UntrustedSubnet }} -p existingTrustedSubnetName=${{ env.TrustedSubnet }} -p DeployWindows=${{ env.DeployWindows }} -p OpnScriptURI=$OpnScriptURI --verbose
+        run: |
+          # Use the scripts from the branch being tested (PR head branch, or the branch the workflow was run on)
+          OpnScriptURI=$(echo '${{ env.OpnScriptURI }}' | sed -e "s_/master/_/${{ github.head_ref || github.ref_name }}/_")
+          echo Executing: az deployment group create -g ${{ env.RG }} -n ${{ env.DEPNAME }} -f ${{ env.TemplateFilePath }} -p ${{ env.ParamFilePath }} -p scenarioOption=${{ env.scenarioOption }} -p existingvirtualNetwork=${{ env.existingvirtualNetwork }} -p existingUntrustedSubnetName=${{ env.UntrustedSubnet }} -p existingTrustedSubnetName=${{ env.TrustedSubnet }} -p DeployWindows=${{ env.DeployWindows }} -p OpnScriptURI=$OpnScriptURI --verbose
+          az deployment group create -g ${{ env.RG }} -n ${{ env.DEPNAME }} -f ${{ env.TemplateFilePath }} -p ${{ env.ParamFilePath }} -p scenarioOption=${{ env.scenarioOption }} -p existingvirtualNetwork=${{ env.existingvirtualNetwork }} -p existingUntrustedSubnetName=${{ env.UntrustedSubnet }} -p existingTrustedSubnetName=${{ env.TrustedSubnet }} -p DeployWindows=${{ env.DeployWindows }} -p OpnScriptURI=$OpnScriptURI --verbose
 
   CheckOPNsenseAvailability:
     runs-on: ubuntu-latest
@@ -130,12 +125,11 @@ jobs:
       - uses: actions/checkout@v3
 
       - name: Azure Login
-        uses: Azure/login@v1
+        uses: azure/login@v2
         with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
-          enable-AzPSSession: true
-          environment: azurecloud
-          allow-no-subscriptions: false
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Test OPNsense Access
         run: |
@@ -148,16 +142,12 @@ jobs:
     if: always()
     steps:
       - name: Azure Login
-        uses: Azure/login@v1
+        uses: azure/login@v2
         with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
-          enable-AzPSSession: true
-          environment: azurecloud
-          allow-no-subscriptions: false
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Cleanup
-        uses: Azure/cli@v1
-        with:
-          azcliversion: ${{ env.AZCLIVERSION }}
-          inlineScript: |
-            az group delete -n '${{ env.RG }}' -y --verbose
+        run: |
+          az group delete -n '${{ env.RG }}' -y --verbose

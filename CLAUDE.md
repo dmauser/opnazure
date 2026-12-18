@@ -31,7 +31,10 @@ The template accepts the FreeBSD marketplace terms itself when `AcceptFreeBSDTer
 CI (`.github/workflows/`):
 - `bicepBuild.yml` – on push to `dev` touching `bicep/*`, compiles `bicep/*.bicep` into `ARM/`, copies parameters + `uiFormDefinition.json` into `ARM/`, and auto-commits ("Adding auto compiled bicep json"). **Never hand-edit `ARM/main.json`**; edit Bicep and let CI regenerate.
 - `weeklyDeploymentTest.yml` – lives on `master` only (scheduled workflows run from the default branch): every Tuesday 23:00 UTC, matrix TwoNics/Active-Active × new/existing VNet, deploys `ARM/main.json`, logs in to each WebGUI with a random `OpnSensePassword` (checks `opnsense` is rejected), always deletes the RGs (tag `purpose=opnazure-weekly-test`).
-- `deploymentChecker-*.yml` – manual (`workflow_dispatch`) end-to-end deploy → `curl -k https://<PIP>` → delete RG, one per scenario × new/existing VNet. Need the `AZURE_CREDENTIALS` secret.
+- `deploymentChecker-*.yml` – manual (`workflow_dispatch`) end-to-end deploy → `curl -k https://<PIP>` → delete RG, one per scenario × new/existing VNet. Need the OIDC secrets below.
+
+- `releaseCheck.yml` – lives on `master` only: monthly, compares `dev`'s `OpnVersion`/`freebsdImage` with the latest OPNsense release tags and Azure FreeBSD offers, opens a `release-check` issue per new release.
+- Azure login in all workflows is GitHub OIDC (`azure/login@v2`, `id-token: write`) with secrets `AZURE_CLIENT_ID` / `AZURE_TENANT_ID` / `AZURE_SUBSCRIPTION_ID`: Entra app `opnazure-github-ci`, Contributor on the test subscription, federated credentials for `master`, `dev` and `pull_request` (other branches can't log in). The old `AZURE_CREDENTIALS` secret is blocked by Conditional Access.
 
 Branch flow: work on `dev`, PR into `master`.
 
