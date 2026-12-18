@@ -1,13 +1,14 @@
 #!/bin/sh
 
-# configureopnsense-v2.sh
+# configureopnsense.sh
 # Improvements over v1:
 #   - Named variables for all positional parameters (readability)
 #   - Input validation with usage message and role check
 #   - Timestamp-based logging via log() helper
 #   - Dynamic Python binary detection (no hardcoded python3.11)
-#   - python3 used for get_nic_gw.py before the symlink exists
-#   - Shared fetch_gw_helper() eliminates duplicated code across branches
+#   - Trusted gateway IP computed in Bicep (cidrHost); no get_nic_gw.py download
+#   - Downloads, config placeholders and role arguments are checked; failures
+#     exit non-zero so the Custom Script extension (and deployment) fails
 #   - All variables properly quoted to prevent word-splitting
 #   - Heredocs use quoted delimiter ('EOL') to prevent unintended expansion
 #   - Removed stale commented-out dead code
@@ -20,7 +21,7 @@
 # $2 = OpnVersion        OPNsense version to install
 # $3 = WALinuxVersion    WALinuxAgent version to install
 # $4 = Role              VM role: Primary | Secondary | TwoNics
-# $5 = TrustedSubnet     Trusted NIC subnet prefix (for GW resolution)
+# $5 = TrustedGateway    Trusted subnet gateway IP (first host, computed in Bicep with cidrHost)
 # $6 = WindowsVMSubnet   Windows Management VM subnet prefix (for routing)
 # $7 = ELBVip            External Load Balancer VIP (Primary only)
 # $8 = SecondaryIP       Private IP of Secondary OPNsense server (Primary only)
@@ -30,7 +31,7 @@ OPN_SCRIPT_URI="$1"
 OPN_VERSION="$2"
 WA_LINUX_VERSION="$3"
 ROLE="$4"
-TRUSTED_SUBNET="${5:-}"
+TRUSTED_GW="${5:-}"
 WINDOWS_VM_SUBNET="${6:-}"
 ELB_VIP="${7:-}"
 SECONDARY_IP="${8:-}"
@@ -44,9 +45,30 @@ log() {
 # ── Input Validation ──────────────────────────────────────────────────────────
 if [ -z "$OPN_SCRIPT_URI" ] || [ -z "$OPN_VERSION" ] || [ -z "$WA_LINUX_VERSION" ] || [ -z "$ROLE" ]; then
     echo "ERROR: Missing required parameters."
-    echo "Usage: $0 <OPNScriptURI> <OpnVersion> <WALinuxVersion> <Primary|Secondary|TwoNics> <TrustedSubnet> <WindowsVMSubnet> [ELBVip] [SecondaryIP]"
+    echo "Usage: $0 <OPNScriptURI> <OpnVersion> <WALinuxVersion> <Primary|Secondary|TwoNics> <TrustedGateway> <WindowsVMSubnet> [ELBVip] [SecondaryIP] [PasswordB64]"
     exit 1
 fi
+
+# Abort (non-zero exit fails the Custom Script extension and the deployment)
+die() {
+    log "ERROR: $1"
+    exit 1
+}
+
+# Download a file or abort
+fetch_or_die() {
+    fetch -q "$1" || die "Failed to download $1"
+}
+
+# Backward compatibility: older templates pass the trusted subnet prefix
+# (e.g. 10.0.1.0/24). Azure's gateway is the first host: network address + 1.
+case "$TRUSTED_GW" in
+    */*)
+        _net="${TRUSTED_GW%/*}"
+        TRUSTED_GW="${_net%.*}.$(( ${_net##*.} + 1 ))"
+        ;;
+esac
+echo "$TRUSTED_GW" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || die "Invalid trusted gateway IP '${TRUSTED_GW}'."
 
 case "$ROLE" in
     Primary|Secondary|TwoNics) ;;
@@ -67,34 +89,54 @@ fi
 # Default bcrypt hash for "opnsense" — the value baked into the config XML templates
 DEFAULT_HASH='$2b$10$YRVoF4SgskIsrXOvOQjGieB9XqHPRra9R7d80B3BZdbY/j21TwBfS'
 
-# Generate bcrypt hash from plaintext password using python3 (FreeBSD native crypt)
+# Generate a bcrypt ($2b$, cost 10) hash of the plaintext password.
+# Prints ONLY the hash on stdout (callers capture it with $(...)) and returns
+# non-zero on failure; diagnostics go to stderr.
+# Uses Python's crypt module when present (removed in Python 3.13), otherwise
+# calls FreeBSD libc crypt(3) through ctypes. The salt is built explicitly
+# because crypt.mksalt(METHOD_BLOWFISH, rounds=N) requires N to be a power of 2.
 generate_bcrypt_hash() {
-    _pw="$1"
     PYTHON_BIN=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo "")
     if [ -z "$PYTHON_BIN" ]; then
-        log "WARNING: No Python interpreter found. Using default password hash."
-        echo "$DEFAULT_HASH"
-        return
+        log "WARNING: No Python interpreter found; cannot hash password." >&2
+        return 1
     fi
-    _hash=$("$PYTHON_BIN" -c "
-import crypt, sys
+    "$PYTHON_BIN" - "$1" <<'PYEOF'
+import random, sys, warnings
+pw = sys.argv[1]
+chars = "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+salt = "$2b$10$" + "".join(random.SystemRandom().choice(chars) for _ in range(22))
+h = None
 try:
-    salt = crypt.mksalt(crypt.METHOD_BLOWFISH, rounds=10)
-    print(crypt.crypt(sys.argv[1], salt))
-except Exception as e:
+    warnings.simplefilter("ignore")
+    import crypt
+    h = crypt.crypt(pw, salt)
+except Exception:
+    h = None
+if not h or not h.startswith("$2b$10$"):
+    try:
+        import ctypes, ctypes.util
+        lib = ctypes.CDLL(ctypes.util.find_library("crypt") or "libcrypt.so")
+        lib.crypt.restype = ctypes.c_char_p
+        lib.crypt.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+        r = lib.crypt(pw.encode(), salt.encode())
+        h = r.decode() if r else None
+    except Exception:
+        h = None
+if not h or not h.startswith("$2b$10$") or len(h) != 60:
     sys.exit(1)
-" "$_pw" 2>/dev/null)
-    if [ $? -ne 0 ] || [ -z "$_hash" ]; then
-        log "WARNING: bcrypt hash generation failed. Using default password hash."
-        echo "$DEFAULT_HASH"
-        return
-    fi
-    echo "$_hash"
+print(h)
+PYEOF
 }
 
 # XML-escape a string for safe insertion into XML elements
 xml_escape() {
-    echo "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+    printf '%s\n' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+}
+
+# Escape a string for use as the replacement part of a sed s|||  command
+sed_replacement_escape() {
+    printf '%s\n' "$1" | sed -e 's/[\\&|]/\\&/g'
 }
 
 # Replace the default bcrypt hash in config.xml with the user-specified password hash
@@ -105,79 +147,89 @@ replace_password_hash() {
         log "Using default OPNsense password (no replacement needed)."
         return
     fi
-    # Escape special chars in hash for sed replacement (bcrypt hashes contain $ and /)
-    _escaped_hash=$(echo "$_new_hash" | sed -e 's/[\/&]/\\&/g')
-    _escaped_default=$(echo "$DEFAULT_HASH" | sed -e 's/[\/&]/\\&/g')
-    sed -i "" "s|${_escaped_default}|${_escaped_hash}|g" "$_config_file"
-    log "OPNsense admin password hash updated in ${_config_file}."
+    # bcrypt hashes only contain [./A-Za-z0-9$], so with '|' as the delimiter
+    # neither side needs escaping ('$' mid-pattern is literal in BRE).
+    sed -i "" "s|${DEFAULT_HASH}|${_new_hash}|g" "$_config_file"
+    if grep -qF "$_new_hash" "$_config_file"; then
+        log "OPNsense admin password hash updated in ${_config_file}."
+    else
+        log "ERROR: failed to update admin password hash in ${_config_file}."
+    fi
 }
 
-# Replace the HA sync plaintext password (Primary only)
+# Replace the HA sync plaintext password (Primary only). It must equal the
+# Secondary's root password, so only call this when the hash was applied too.
 replace_ha_sync_password() {
     _config_file="$1"
     _raw_password="$2"
-    _xml_password=$(xml_escape "$_raw_password")
-    sed -i "" "s|<password>opnsense</password>|<password>${_xml_password}</password>|" "$_config_file"
+    if [ "$_raw_password" = "opnsense" ]; then
+        return
+    fi
+    _repl=$(sed_replacement_escape "$(xml_escape "$_raw_password")")
+    sed -i "" "s|<password>opnsense</password>|<password>${_repl}</password>|" "$_config_file"
     log "HA sync password updated in ${_config_file}."
 }
 
-# Generate the password hash once (reused for all config operations)
+# Generate the password hash once (reused for all config operations).
+# On failure, fall back to the default password everywhere so the root
+# password and the HA sync password stay consistent between Primary/Secondary.
+OPN_HASH="$DEFAULT_HASH"
 if [ "$OPN_PASSWORD" != "opnsense" ]; then
     log "Generating bcrypt hash for custom OPNsense password..."
-    OPN_HASH=$(generate_bcrypt_hash "$OPN_PASSWORD")
-else
-    OPN_HASH="$DEFAULT_HASH"
+    if _h=$(generate_bcrypt_hash "$OPN_PASSWORD"); then
+        OPN_HASH="$_h"
+    else
+        log "WARNING: bcrypt hash generation failed. Falling back to the DEFAULT password 'opnsense' - change it after first login!"
+        OPN_PASSWORD="opnsense"
+    fi
 fi
 
-# ── Helper: Resolve trusted NIC gateway IP ────────────────────────────────────
-# Uses python3 directly since the python symlink is created later in this script
-fetch_gw_ip() {
-    fetch -q "${OPN_SCRIPT_URI}get_nic_gw.py"
-    PYTHON_BIN=$(command -v python3 2>/dev/null || command -v python 2>/dev/null || echo "")
-    if [ -z "$PYTHON_BIN" ]; then
-        echo "ERROR: No Python interpreter found to run get_nic_gw.py." >&2
-        exit 1
+# Fail if any placeholder was left unreplaced in a config template
+check_placeholders() {
+    if grep -qE 'yyy\.yyy|zzz\.zzz|www\.www|xxx\.xxx' "$1"; then
+        die "Unreplaced placeholder left in $1."
     fi
-    "$PYTHON_BIN" get_nic_gw.py "$TRUSTED_SUBNET"
 }
 
 # ── Apply OPNsense Configuration XML ─────────────────────────────────────────
 log "Configuring OPNsense role: ${ROLE}"
 
 if [ "$ROLE" = "Primary" ]; then
-    fetch -q "${OPN_SCRIPT_URI}config-active-active-primary.xml"
-    GWIP=$(fetch_gw_ip)
-    sed -i "" "s/yyy.yyy.yyy.yyy/${GWIP}/" config-active-active-primary.xml
+    [ -n "$ELB_VIP" ] && [ -n "$SECONDARY_IP" ] || die "Primary requires ELBVip and SecondaryIP."
+    fetch_or_die "${OPN_SCRIPT_URI}config-active-active-primary.xml"
+    sed -i "" "s/yyy.yyy.yyy.yyy/${TRUSTED_GW}/" config-active-active-primary.xml
     sed -i "" "s_zzz.zzz.zzz.zzz_${WINDOWS_VM_SUBNET}_" config-active-active-primary.xml
     sed -i "" "s/www.www.www.www/${ELB_VIP}/" config-active-active-primary.xml
     sed -i "" "s/xxx.xxx.xxx.xxx/${SECONDARY_IP}/" config-active-active-primary.xml
     sed -i "" "s/<hostname>OPNsense<\/hostname>/<hostname>OPNsense-Primary<\/hostname>/" config-active-active-primary.xml
     replace_password_hash config-active-active-primary.xml "$OPN_HASH"
     replace_ha_sync_password config-active-active-primary.xml "$OPN_PASSWORD"
-    cp config-active-active-primary.xml /usr/local/etc/config.xml
+    check_placeholders config-active-active-primary.xml
+    cp config-active-active-primary.xml /usr/local/etc/config.xml || die "Failed to install config.xml"
 
 elif [ "$ROLE" = "Secondary" ]; then
-    fetch -q "${OPN_SCRIPT_URI}config-active-active-secondary.xml"
-    GWIP=$(fetch_gw_ip)
-    sed -i "" "s/yyy.yyy.yyy.yyy/${GWIP}/" config-active-active-secondary.xml
+    [ -n "$ELB_VIP" ] || die "Secondary requires ELBVip."
+    fetch_or_die "${OPN_SCRIPT_URI}config-active-active-secondary.xml"
+    sed -i "" "s/yyy.yyy.yyy.yyy/${TRUSTED_GW}/" config-active-active-secondary.xml
     sed -i "" "s_zzz.zzz.zzz.zzz_${WINDOWS_VM_SUBNET}_" config-active-active-secondary.xml
     sed -i "" "s/www.www.www.www/${ELB_VIP}/" config-active-active-secondary.xml
     sed -i "" "s/<hostname>OPNsense<\/hostname>/<hostname>OPNsense-Secondary<\/hostname>/" config-active-active-secondary.xml
     replace_password_hash config-active-active-secondary.xml "$OPN_HASH"
-    cp config-active-active-secondary.xml /usr/local/etc/config.xml
+    check_placeholders config-active-active-secondary.xml
+    cp config-active-active-secondary.xml /usr/local/etc/config.xml || die "Failed to install config.xml"
 
 elif [ "$ROLE" = "TwoNics" ]; then
-    fetch -q "${OPN_SCRIPT_URI}config.xml"
-    GWIP=$(fetch_gw_ip)
-    sed -i "" "s/yyy.yyy.yyy.yyy/${GWIP}/" config.xml
+    fetch_or_die "${OPN_SCRIPT_URI}config.xml"
+    sed -i "" "s/yyy.yyy.yyy.yyy/${TRUSTED_GW}/" config.xml
     sed -i "" "s_zzz.zzz.zzz.zzz_${WINDOWS_VM_SUBNET}_" config.xml
     replace_password_hash config.xml "$OPN_HASH"
-    cp config.xml /usr/local/etc/config.xml
+    check_placeholders config.xml
+    cp config.xml /usr/local/etc/config.xml || die "Failed to install config.xml"
 fi
 
 # ── OPNsense Bootstrap ────────────────────────────────────────────────────────
 log "Downloading OPNsense bootstrap script..."
-fetch -q https://raw.githubusercontent.com/opnsense/update/master/src/bootstrap/opnsense-bootstrap.sh.in
+fetch_or_die https://raw.githubusercontent.com/opnsense/update/master/src/bootstrap/opnsense-bootstrap.sh.in
 
 log "Enabling root SSH login..."
 sed -i "" 's/#PermitRootLogin no/PermitRootLogin yes/' /etc/ssh/sshd_config
@@ -194,9 +246,9 @@ sh ./opnsense-bootstrap.sh.in -y -r "$OPN_VERSION"
 
 # ── Azure WALinuxAgent ────────────────────────────────────────────────────────
 log "Installing WALinuxAgent v${WA_LINUX_VERSION}..."
-fetch -q "https://github.com/Azure/WALinuxAgent/archive/refs/tags/v${WA_LINUX_VERSION}.tar.gz"
-tar -xzf "v${WA_LINUX_VERSION}.tar.gz"
-cd "WALinuxAgent-${WA_LINUX_VERSION}/"
+fetch_or_die "https://github.com/Azure/WALinuxAgent/archive/refs/tags/v${WA_LINUX_VERSION}.tar.gz"
+tar -xzf "v${WA_LINUX_VERSION}.tar.gz" || die "Failed to extract WALinuxAgent."
+cd "WALinuxAgent-${WA_LINUX_VERSION}/" || die "WALinuxAgent source folder not found."
 python3 setup.py install --register-service --lnx-distro=freebsd --force
 cd ..
 
@@ -212,7 +264,7 @@ fi
 sed -i "" 's/ResourceDisk.EnableSwap=y/ResourceDisk.EnableSwap=n/' /etc/waagent.conf
 
 log "Installing waagent actions configuration..."
-fetch -q "${OPN_SCRIPT_URI}actions_waagent.conf"
+fetch_or_die "${OPN_SCRIPT_URI}actions_waagent.conf"
 cp actions_waagent.conf /usr/local/opnsense/service/conf/actions.d
 
 # ── Additional Packages ───────────────────────────────────────────────────────

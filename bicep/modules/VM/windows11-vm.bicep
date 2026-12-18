@@ -2,7 +2,7 @@ param trustedSubnetId string
 param publicIPId string
 param virtualMachineName string
 param TempUsername string
-#disable-next-line secure-secrets-in-params
+@secure()
 param TempPassword string
 param virtualMachineSize string
 param nsgId string
@@ -34,6 +34,11 @@ resource windows11 'Microsoft.Compute/virtualMachines@2023-07-01' = {
     hardwareProfile: {
       vmSize: virtualMachineSize
     }
+    diagnosticsProfile: {
+      bootDiagnostics: {
+        enabled: true
+      }
+    }
     storageProfile: {
       osDisk: {
         createOption: 'FromImage'
@@ -41,7 +46,7 @@ resource windows11 'Microsoft.Compute/virtualMachines@2023-07-01' = {
       imageReference: {
         publisher: 'MicrosoftWindowsDesktop'
         offer: 'windows-11'
-        sku: 'win11-23h2-pro'
+        sku: 'win11-25h2-pro'
         version: 'latest'
       }
     }

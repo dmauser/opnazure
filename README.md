@@ -14,29 +14,40 @@ CI Name | Actions Workflow | CI Status |
 
 The template allows you to deploy an OPNsense Firewall VM using the opnsense-bootsrtap installation method. It creates an FreeBSD VM, does a silent install of OPNsense using a modified version of opnsense-bootstrap.sh with the settings provided.
 
-OPNSense is based in FreeBSD what is the official OS image publisher in Azure. This template deploys a FreeBSD 14.1 VM and installs OPNSense using the opnsense-bootstrap installation method. For the first deployment in an Azure Subscription it's ***required to accept the legal terms*** of the Offer with PublisherId: 'thefreebsdfoundation', OfferId: 'freebsd-14_1'.
+OPNSense is based in FreeBSD what is the official OS image publisher in Azure. This template deploys a FreeBSD 14.3 VM and installs OPNSense using the opnsense-bootstrap installation method. For the first deployment in an Azure Subscription it's ***required to accept the legal terms*** of the Offer with PublisherId: 'thefreebsdfoundation', OfferId: 'freebsd-14_3'.
 
 You can accept it using either Azure CLI or Azure PowerShell as follow:
 
 ```bash
-az vm image terms accept --urn thefreebsdfoundation:freebsd-14_1:14_1-release-amd64-gen2-zfs:14.1.0 -o none
+az vm image terms accept --urn thefreebsdfoundation:freebsd-14_3:14_3-release-amd64-gen2-zfs:14.3.0 -o none
 ```
 
 ```powershell
-Get-AzMarketplaceTerms -Publisher 'thefreebsdfoundation' -Product 'freebsd-14_1' -Name '14_1-release-amd64-gen2-zfs' -OfferType 'latest' | Set-AzMarketplaceTerms -Accept
+Get-AzMarketplaceTerms -Publisher 'thefreebsdfoundation' -Product 'freebsd-14_3' -Name '14_3-release-amd64-gen2-zfs' -OfferType 'latest' | Set-AzMarketplaceTerms -Accept
 ```
 
 The login credentials are set during the installation process to:
 
 - Username: root
-- Password: opnsense (lowercase)
+- Password: the value of the `OpnSensePassword` parameter (8-72 characters). If you leave it at its default, the password is `opnsense` (lowercase).
 
-*** **Please** *** Change *default password!!!* (In case of using Active-Active scenario the password must be changed in both Firewalls and under High availability settings)
+*** **Please** *** Change the *default password!!!* if you did not set `OpnSensePassword` (In case of using Active-Active scenario the password must be changed in both Firewalls and under High availability settings). If the custom password cannot be applied during installation, the deployment falls back to `opnsense` and logs a warning in the Custom Script extension output.
 
 After deployment, you can go to <https://PublicIP>, then input the user and password, to configure the OPNsense firewall.
 In case of Active-Active the URL should be <https://PublicIP:50443> for Primary server and <https://PublicIP:50444> for Secondary server.
 
 ## Updates
+
+## Dec-2026
+
+- Added the `OpnSensePassword` parameter to set the root (WebGUI/SSH) password at deployment time. In Active-Active it is also used as the HA sync password.
+- Updated FreeBSD to 14.3 (same FreeBSD base as OPNsense 26.1) and the Windows management VM to Windows 11 25H2. **New marketplace terms must be accepted for the 14.3 image** (see below).
+- The temporary provisioning password is now random on every deployment.
+- Boot diagnostics are enabled on all VMs (required for Serial Console).
+- Removed the Basic public IP SKU option (retired by Azure).
+- The deployment now fails if the OPNsense setup script cannot download its files or fill in its configuration, instead of reporting success.
+- The deployment outputs the public IP, the WebGUI URL(s) and the next-hop IP to use in UDRs.
+- The Active-Active firewalls get the same WAN/LAN dashboard as the TwoNics deployment.
 
 ## March-2026
 
@@ -99,7 +110,7 @@ In case of Active-Active the URL should be <https://PublicIP:50443> for Primary 
 
 ## Overview
 
-This OPNsense solution is installed in FreeBSD 12.0 (Azure Image).
+This OPNsense solution is installed in FreeBSD 14.3 (Azure Image).
 Here is what you will see when you deploy this Template:
 
 There are 2 different deployment scenarios:
@@ -109,7 +120,7 @@ There are 2 different deployment scenarios:
     2) VNET Address space is: 10.0.0.0/16 (suggested Address space, you may change that).
     3) External NIC named Untrusted Linked to Untrusted-Subnet (10.0.0.0/24).
     4) Internal NIC named Trusted Linked to Trusted-Subnet (10.0.1.0/24).
-    5) It creates a NSG named OPN-NSG which allows incoming SSH and HTTPS. Same NSG is associated to both Subnets.
+    5) It creates a NSG named `<VM name>-NSG` which allows all inbound and outbound traffic (filtering is done by OPNsense). Same NSG is associated to both NICs.
     6) Active-Active a Internal and External loadbalancer will be created.
     7) Two OPNsense firewalls will be created.
     8) OPNsense will be configured to allow loadbalancer probe connection.
@@ -121,7 +132,7 @@ There are 2 different deployment scenarios:
     2) VNET Address space is: 10.0.0.0/16 (suggested Address space, you may change that).
     3) External NIC named Untrusted Linked to Untrusted-Subnet (10.0.0.0/24).
     4) Internal NIC named Trusted Linked to Trusted-Subnet (10.0.1.0/24).
-    5) It creates a NSG named OPN-NSG which allows incoming SSH and HTTPS. Same NSG is associated to both Subnets.
+    5) It creates a NSG named `<VM name>-NSG` which allows all inbound and outbound traffic (filtering is done by OPNsense). Same NSG is associated to both NICs.
     6) Option to deploy Windows management VM. (This option requires a management subnet to be created)
 
 ## Design
@@ -143,7 +154,7 @@ Here are few considerations to deploy this solution correctly:
 ## Usage
 
 - First access can be done using <HTTPS://PublicIP.> Please ignore SSL/TLS errors and proceed. In case of Active-Active the URL should be <https://PublicIP:50443> for Primary server and <https://PublicIP:50444> for Secondary server.
-- Your first login is going to be username "root" and password "opnsense" (**PLEASE change your password right the way**).
+- Your first login is going to be username "root" and the password you set in `OpnSensePassword` (default "opnsense" - **PLEASE change it right away if you kept the default**).
 - To access SSH you can either deploy a Jumpbox VM on Trusted Subnet or create a Firewall Rule to allow SSH to Internet.
 - To send traffic to the OPNsense you need to create UDR 0.0.0.0 and set IP of trusted NIC IP (10.0.1.4) as next hop. Associate that NVA to Trusted-Subnet.
 - **Note:** It is necessary to create appropriate Firewall rules inside OPNsense to desired traffic to work properly.

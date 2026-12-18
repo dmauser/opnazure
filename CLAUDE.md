@@ -1,0 +1,72 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this repo is
+
+Azure IaC (Bicep) that deploys an OPNsense firewall by creating a FreeBSD 14.3 marketplace VM (`thefreebsdfoundation:freebsd-14_3:14_3-release-amd64-gen2-zfs`, matching OPNsense 26.1's FreeBSD base) and converting it in place with `opnsense-bootstrap` via a Custom Script Extension. End users deploy through the README's "Deploy to Azure" button, which loads `ARM/main.json` plus the portal wizard `bicep/uiFormDefinition.json` from the `master` branch on GitHub.
+
+Two scenarios, selected by `scenarioOption`:
+- **TwoNics** – one OPNsense VM, untrusted NIC (with public IP) + trusted NIC.
+- **Active-Active** – Primary + Secondary VMs behind a Standard external LB (floating-IP rule, outbound SNAT rule, inbound NAT 50443→443 Primary / 50444→443 Secondary for WebGUI) and an internal HA-ports LB in the trusted subnet. OPNsense CARP/pfsync/XMLRPC sync is preconfigured between the two.
+
+Both support new or existing VNet (`existingvirtualNetwork` = `new`|`existing`) and an optional Windows 11 management VM in its own subnet, with a UDR sending `0.0.0.0/0` to the trusted NIC (TwoNics) or ILB frontend IP (Active-Active).
+
+## Commands
+
+There is no local build/test suite; validation is Bicep compilation and real Azure deployments.
+
+```powershell
+# Compile/lint Bicep (CI does this into ARM/)
+az bicep build --file bicep/main.bicep --outdir ARM
+
+# Validate / deploy (see scripts/deployment_reference_v2.azcli for all scenario variants)
+az deployment group validate -g <rg> -f bicep/main.bicep -p bicep/main.parameters.json -p scenarioOption=Active-Active -p existingvirtualNetwork=new
+az deployment group create   -g <rg> -f bicep/main.bicep -p bicep/main.parameters.json -p scenarioOption=TwoNics -p OpnScriptURI=https://raw.githubusercontent.com/dmauser/opnazure/<branch>/scripts/
+```
+
+First deployment in a subscription requires accepting the marketplace terms:
+`az vm image terms accept --urn thefreebsdfoundation:freebsd-14_3:14_3-release-amd64-gen2-zfs:14.3.0`
+
+CI (`.github/workflows/`):
+- `bicepBuild.yml` – on push to `dev` touching `bicep/*`, compiles `bicep/*.bicep` into `ARM/`, copies parameters + `uiFormDefinition.json` into `ARM/`, and auto-commits ("Adding auto compiled bicep json"). **Never hand-edit `ARM/main.json`**; edit Bicep and let CI regenerate.
+- `deploymentChecker-*.yml` – manual (`workflow_dispatch`) end-to-end deploy → `curl -k https://<PIP>` → delete RG, one per scenario × new/existing VNet. Need the `AZURE_CREDENTIALS` secret.
+
+Branch flow: work on `dev`, PR into `master`.
+
+## Architecture: how a deployment flows
+
+1. `bicep/main.bicep` creates NSG, VNet (if new), public IP, LBs (Active-Active only), then calls `modules/VM/opnsense.bicep` once (TwoNics) or twice (Secondary first, so its trusted NIC IP can be passed to Primary as the HA sync peer).
+2. `modules/VM/opnsense.bicep` builds the CustomScript `commandToExecute` (in `protectedSettings`) from `ShellScriptObj`. It resolves subnet prefixes itself by looking up the subnets as `existing` resources (handles both `addressPrefix` and `addressPrefixes`). Positional args passed to the script:
+   `<OpnScriptURI> <OpnVersion> <WALinuxVersion> <Primary|Secondary|TwoNics> <TrustedGatewayIP> <WindowsSubnetPrefix|1.1.1.1/32> <ELB public IP> <Secondary trusted IP> <base64 password>`
+   The trusted gateway is computed in Bicep with `cidrHost(prefix, 0)`; the script still accepts a subnet prefix there (older templates) and derives the gateway itself.
+   Changing argument order requires updating both this module and `scripts/configureopnsense.sh`.
+3. On the VM, `scripts/configureopnsense.sh` fetches its other assets **from `OpnScriptURI` over HTTP**, not from the template package. That URI defaults to the `master` branch on GitHub, so script/config changes only take effect once on `master` or when `OpnScriptURI` is pointed at another branch (the deployment-checker workflows rewrite `master` → the PR head branch or the branch the workflow was run on).
+4. The script exits non-zero (failing the extension and the deployment) on a failed download, a missing role argument or a placeholder left unreplaced. It picks a config template, `sed`-replaces placeholders, copies it to `/usr/local/etc/config.xml`, then runs a patched `opnsense-bootstrap.sh` (`set -e` disabled, `reboot` → `shutdown -r +1`), installs WALinuxAgent from source, `bash` and `os-frr`, and adds Azure-specific fixes.
+
+### Config XML templates (`scripts/`)
+`config.xml` (TwoNics), `config-active-active-primary.xml`, `config-active-active-secondary.xml` are full OPNsense configs with placeholders:
+- `yyy.yyy.yyy.yyy` – trusted subnet gateway (Azure's first host, `.1` for a /24)
+- `zzz.zzz.zzz.zzz` – Windows VM subnet (alias content)
+- `www.www.www.www` – external LB public IP (VIP for floating rules)
+- `xxx.xxx.xxx.xxx` – Secondary's trusted IP (Primary only: `synchronizetoip`, `pfsyncpeerip`)
+- root password hash `$2b$10$YRVo...` (= `opnsense`) and the Primary's HA sync `<password>opnsense</password>` – replaced when a custom `OpnSensePassword` is given.
+
+Changes to firewall rules, interfaces, or HA settings usually need to be made consistently in all three XML files.
+
+### Azure-specific OPNsense quirks (in configureopnsense.sh)
+- Static ARP entry for `168.63.129.16` and a boot hook deleting its host route – required for LB health probes and waagent/platform reachability.
+- `actions_waagent.conf` registers waagent with OPNsense `configctl`.
+- One-time boot hook renews the WebGUI self-signed cert.
+- Default login after deploy: `root` / `opnsense` unless `OpnSensePassword` is set.
+
+### Portal wizard
+`bicep/uiFormDefinition.json` has separate VNet selector controls for each scenario × Windows combination (`vnetActiveActiveWindows`, `vnetTwoNicsnoWindows`, …); the `outputs` section maps them back to template parameters with nested `if()` expressions. New template parameters must be added to the wizard's `outputs` to be settable from the portal.
+
+### Custom password flow
+`OpnSensePassword` (secure param) → base64 in `protectedSettings` → decoded by the script → bcrypt `$2b$10$` hash via Python `crypt`, or libc `crypt(3)` through ctypes when `crypt` is absent (Python ≥ 3.13). Functions captured with `$(...)` must print only their result on stdout; log to stderr. If hashing fails the script reverts to `opnsense` for both the root hash and the Primary's HA sync password, which must always match the Secondary's root password.
+
+Testing script logic: the script uses BSD `sed -i ""` and `b64decode`; when testing pieces on Linux/WSL, shim those (GNU `sed -i`, `base64 -d`).
+
+## Compiled output
+`bicep/main.json` is gitignored (local `az bicep build` output); the authoritative compiled template is `ARM/main.json`.

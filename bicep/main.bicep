@@ -35,9 +35,8 @@ param existingUntrustedSubnetName string = ''
 @sys.description('Trusted-Subnet Name. Only required if you want to use an existing VNet and Subnet.')
 param existingTrustedSubnetName string = ''
 
-@sys.description('Specify Public IP SKU either Basic (lowest cost) or Standard (Required for HA LB)"')
+@sys.description('Public IP SKU. Only Standard is supported (Basic public IPs were retired by Azure).')
 @allowed([
-  'Basic'
   'Standard'
 ])
 param PublicIPAddressSku string = 'Standard'
@@ -77,9 +76,12 @@ param DeployWindowsSubnet string = '10.0.2.0/24'
 
 param Location string = resourceGroup().location
 
+@sys.description('Temporary password for the FreeBSD azureuser account used only during provisioning. Leave the default: a random value is generated on each deployment.')
+@secure()
+param TempPassword string = newGuid()
+
 // Variables
 var TempUsername = 'azureuser'
-var TempPassword = guid(subscription().id,resourceGroup().id)
 var OpnSensePasswordB64 = base64(OpnSensePassword)
 var untrustedSubnetName = 'Untrusted-Subnet'
 var trustedSubnetName = 'Trusted-Subnet'
@@ -395,7 +397,6 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Act
   name: VMOPNsenseSecondaryName
   params: {
     Location: Location
-    //ShellScriptParameters: '${OpnScriptURI} Secondary ${trustedSubnet.properties.addressPrefix} ${DeployWindows ? windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'} ${publicip.outputs.publicipAddress}'
     ShellScriptObj: {
       OpnScriptURI: OpnScriptURI
       OpnVersion: OpnVersion
@@ -434,7 +435,6 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Activ
   name: VMOPNsensePrimaryName
   params: {
     Location: Location
-    //ShellScriptParameters: '${OpnScriptURI} Primary ${TrustedSubnetCIDR} ${DeployWindows ? windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'} ${publicip.outputs.publicipAddress} ${opnSenseSecondary.outputs.trustedNicIP}'
     ShellScriptObj: {
       OpnScriptURI: OpnScriptURI
       OpnVersion: OpnVersion
@@ -470,7 +470,6 @@ module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNi
   name: '${virtualMachineName}-TwoNics'
   params: {
     Location: Location
-    //ShellScriptParameters: '${OpnScriptURI} TwoNics ${trustedSubnet.properties.addressPrefix} ${DeployWindows ? windowsvmsubnet.properties.addressPrefix: '1.1.1.1/32'}'
     ShellScriptObj: {
       OpnScriptURI: OpnScriptURI
       OpnVersion: OpnVersion
@@ -609,3 +608,13 @@ module winvm 'modules/VM/windows11-vm.bicep' = if (DeployWindows) {
     opnSenseTwoNics
   ]
 }
+
+// Outputs
+output publicIPAddress string = publicip.outputs.publicipAddress
+output opnSenseWebGuiUrls array = scenarioOption == 'Active-Active' ? [
+  'https://${publicip.outputs.publicipAddress}:50443'
+  'https://${publicip.outputs.publicipAddress}:50444'
+] : [
+  'https://${publicip.outputs.publicipAddress}'
+]
+output trustedNextHopIP string = scenarioOption == 'Active-Active' ? ilb.outputs.frontendIP.privateIPAddress : opnSenseTwoNics.outputs.trustedNicIP

@@ -3,12 +3,11 @@ param trustedSubnetId string = ''
 param publicIPId string = ''
 param virtualMachineName string
 param TempUsername string
-#disable-next-line secure-secrets-in-params
+@secure()
 param TempPassword string
 param virtualMachineSize string
 param OPNScriptURI string
 param ShellScriptName string
-//param ShellScriptParameters string = ''
 param nsgId string = ''
 param ExternalLoadBalancerBackendAddressPoolId string = ''
 param InternalLoadBalancerBackendAddressPoolId string = ''
@@ -66,14 +65,19 @@ resource OPNsense 'Microsoft.Compute/virtualMachines@2023-07-01' = {
     hardwareProfile: {
       vmSize: virtualMachineSize
     }
+    diagnosticsProfile: {
+      bootDiagnostics: {
+        enabled: true // managed storage; required for Serial Console
+      }
+    }
     storageProfile: {
       osDisk: {
         createOption: 'FromImage'
       }
       imageReference: {
         publisher: 'thefreebsdfoundation'
-        offer: 'freebsd-14_1'
-        sku: '14_1-release-amd64-gen2-zfs'
+        offer: 'freebsd-14_3'
+        sku: '14_3-release-amd64-gen2-zfs'
         version: 'latest'
       }
     }
@@ -102,9 +106,9 @@ resource OPNsense 'Microsoft.Compute/virtualMachines@2023-07-01' = {
     }
   }
   plan: {
-    name: '14_1-release-amd64-gen2-zfs'
+    name: '14_3-release-amd64-gen2-zfs'
     publisher: 'thefreebsdfoundation'
-    product: 'freebsd-14_1'
+    product: 'freebsd-14_3'
   }
 }
 
@@ -123,7 +127,7 @@ resource vmext 'Microsoft.Compute/virtualMachines/extensions@2023-07-01' = {
       ]
     }
     protectedSettings: {
-      commandToExecute: 'sh ${ShellScriptName} ${ShellScriptObj.OpnScriptURI} ${ShellScriptObj.OpnVersion} ${ShellScriptObj.WALinuxVersion} ${ShellScriptObj.OpnType} ${!empty(ShellScriptObj.TrustedSubnetName) ? contains(trustedSubnet.properties, 'addressPrefixes') ? trustedSubnet.properties.addressPrefixes[0] : trustedSubnet.properties.addressPrefix : ''} ${!empty(ShellScriptObj.WindowsSubnetName) ? contains(windowsvmsubnet.properties, 'addressPrefixes') ? windowsvmsubnet.properties.addressPrefixes[0] : windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'} ${ShellScriptObj.publicIPAddress} ${ShellScriptObj.opnSenseSecondarytrustedNicIP} ${ShellScriptObj.OpnSensePasswordB64}'
+      commandToExecute: 'sh ${ShellScriptName} ${ShellScriptObj.OpnScriptURI} ${ShellScriptObj.OpnVersion} ${ShellScriptObj.WALinuxVersion} ${ShellScriptObj.OpnType} ${!empty(ShellScriptObj.TrustedSubnetName) ? cidrHost(contains(trustedSubnet.properties, 'addressPrefixes') ? trustedSubnet.properties.addressPrefixes[0] : trustedSubnet.properties.addressPrefix, 0) : ''} ${!empty(ShellScriptObj.WindowsSubnetName) ? contains(windowsvmsubnet.properties, 'addressPrefixes') ? windowsvmsubnet.properties.addressPrefixes[0] : windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'} ${ShellScriptObj.publicIPAddress} ${ShellScriptObj.opnSenseSecondarytrustedNicIP} ${ShellScriptObj.OpnSensePasswordB64}'
     }
   }
 }
