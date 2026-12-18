@@ -47,6 +47,12 @@ stop and tell the user. Don't try to work around it in the template; the extensi
 before running any command. As a last resort a test deployment confirms it in ~15 minutes
 (extension error `No module named 'imp'`).
 
+The probe of FreeBSD 15.1 (Dec 2026) found: waagent 2.12 (self-updates to 2.16) on Python 3.11,
+`Provisioning.ExecuteCustomData=n`, no cloud-init (`nuageinit` disabled), so custom data is
+delivered but never run. There is no in-guest fallback without the extension. If an image
+version breaks it, the weekly test opens a `weekly-test-failure` issue; the README section
+"Custom Script extension broken" has the manual SSH workaround (tested) and the pinning option.
+
 **Image terms.** A new offer has its own marketplace terms. Accepting them is a legal
 agreement: ask the user before accepting in any subscription (the template does it at deploy
 time when `AcceptFreeBSDTerms` is true).

@@ -30,7 +30,7 @@ The template accepts the FreeBSD marketplace terms itself when `AcceptFreeBSDTer
 
 CI (`.github/workflows/`):
 - `bicepBuild.yml` – on push to `dev` touching `bicep/*`, compiles `bicep/*.bicep` into `ARM/`, copies parameters + `uiFormDefinition.json` into `ARM/`, and auto-commits ("Adding auto compiled bicep json"). **Never hand-edit `ARM/main.json`**; edit Bicep and let CI regenerate.
-- `weeklyDeploymentTest.yml` – lives on `master` only (scheduled workflows run from the default branch): every Tuesday 23:00 UTC, matrix TwoNics/Active-Active × new/existing VNet, deploys `ARM/main.json`, logs in to each WebGUI with a random `OpnSensePassword` (checks `opnsense` is rejected), always deletes the RGs (tag `purpose=opnazure-weekly-test`).
+- `weeklyDeploymentTest.yml` – lives on `master` only (scheduled workflows run from the default branch): every Tuesday 23:00 UTC, matrix TwoNics/Active-Active × new/existing VNet, deploys `ARM/main.json`, logs in to each WebGUI with a random `OpnSensePassword` (checks `opnsense` is rejected), always deletes the RGs (tag `purpose=opnazure-weekly-test`). Records the deployed FreeBSD image version in the run summary; on failure opens or comments on a `weekly-test-failure` issue, titled as an extension break when the output has `No module named 'imp'`.
 - `deploymentChecker-*.yml` – manual (`workflow_dispatch`) end-to-end deploy → `curl -k https://<PIP>` → delete RG, one per scenario × new/existing VNet. Need the OIDC secrets below.
 
 - `releaseCheck.yml` – lives on `master` only: monthly, compares `dev`'s `OpnVersion`/`freebsdImage` with the latest OPNsense release tags and Azure FreeBSD offers, opens a `release-check` issue per new release.
@@ -47,6 +47,7 @@ Branch flow: work on `dev`, PR into `master`.
 
 These were found by test deployments (Dec 2026); check them before changing the image or `OpnVersion`:
 - `opnsense-bootstrap` only installs an OPNsense series built on the VM's FreeBSD **major** version ("Cannot bootstrap a FreeBSD N release"). OPNsense 26.7 is built on FreeBSD 15, so `OpnVersion` must be 26.7+ with the FreeBSD 15.1 image; 26.1 and older cannot be deployed.
+- The image version is `latest` (`bicep/modules/VM/opnsense.bicep`), so a new image version applies to deployments immediately. Custom data is not a fallback: the FreeBSD image's waagent has `Provisioning.ExecuteCustomData=n` and no cloud-init. The manual fallback (`TempPassword` + SSH + run the script by hand) is in the README.
 - The image must be a **current** minor release. On first boot it runs `freebsd-update` before the Azure agent reports ready; an EOL image (e.g. 14.3: 2,222 patches) exceeds Azure's ~20 min limit → `OSProvisioningTimedOut`.
 - FreeBSD only supports **CustomScriptForLinux 1.x** (`Microsoft.OSTCExtensions`, v2 is Linux-only). It imports `imp` (removed in Python 3.12 → FreeBSD 14.5 image fails at extension install) and opens downloaded files with mode `'rU'` (removed in Python 3.11). So: no `fileUris` (the command `fetch`es the script itself), and the image's Python must be < 3.12 (FreeBSD 15.1 ships 3.11).
 - The extension runs `commandToExecute` via `shlex.split` without a shell: shell syntax needs the `/bin/sh -c '...'` wrapper, and every script argument is double-quoted so empty values keep their position.
