@@ -1,0 +1,116 @@
+name: OPNsense / FreeBSD Release Check
+# Monthly check for a newer OPNsense series (opnsense/core release tags) or a newer
+# FreeBSD marketplace image in Azure than the ones the dev branch uses. When it
+# finds one, it opens a GitHub issue (once per release) with the next steps.
+# It changes no code: onboarding follows .claude/skills/new-opnsense-release on dev.
+#
+# Prerequisites
+# - AZURE_CREDENTIALS secret (any role that can list marketplace images, e.g. Reader).
+#
+# GitHub runs scheduled workflows only from the default branch (master).
+
+on:
+  schedule:
+    # 1st of every month at 09:00 UTC
+    - cron: "0 9 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  SOURCE_BRANCH: dev
+  LOCATION: eastus
+  LABEL: release-check
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_BRANCH }}
+
+      - name: Azure login
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Read current versions
+        run: |
+          OPN=$(sed -nE "s/^param OpnVersion string = '([0-9]+\.[0-9]+)'.*/\1/p" bicep/main.bicep)
+          OFFER=$(sed -n '/^var freebsdImage = {/,/^}/p' bicep/main.bicep | sed -nE "s/^ *offer: '([^']+)'.*/\1/p")
+          [ -n "$OPN" ] && [ -n "$OFFER" ] || { echo "::error::Could not read OpnVersion / freebsdImage from bicep/main.bicep on $SOURCE_BRANCH"; exit 1; }
+          FREEBSD=$(echo "$OFFER" | sed -E 's/^freebsd-([0-9]+)_([0-9]+)$/\1.\2/')
+          echo "Current: OPNsense $OPN, FreeBSD $FREEBSD ($OFFER)"
+          { echo "CUR_OPN=$OPN"; echo "CUR_FREEBSD=$FREEBSD"; } >> "$GITHUB_ENV"
+
+      - name: Find latest releases
+        run: |
+          # Released series only: numeric tags like 26.7 / 26.7.11 (development tags are 27.1.a, 27.1.b, ...)
+          LATEST_OPN=$(git ls-remote --tags https://github.com/opnsense/core \
+            | sed -nE 's#.*refs/tags/([0-9]+)\.([17])(\.[0-9]+)?$#\1.\2#p' | sort -uV | tail -1)
+          LATEST_OPN_POINT=$(git ls-remote --tags https://github.com/opnsense/core \
+            | sed -nE "s#.*refs/tags/(${LATEST_OPN//./\\.}(\.[0-9]+)?)\$#\1#p" | sort -V | tail -1)
+          # FreeBSD release images in Azure (offers freebsd-X_Y from both publishers)
+          LATEST_FREEBSD=$(for p in freebsd thefreebsdfoundation; do
+              az vm image list-offers -l "$LOCATION" -p "$p" --query "[].name" -o tsv
+            done | sed -nE 's/^freebsd-([0-9]+)_([0-9]+)$/\1.\2/p' | sort -uV | tail -1)
+          FREEBSD_PUB=$(for p in freebsd thefreebsdfoundation; do
+              az vm image list-offers -l "$LOCATION" -p "$p" --query "[?name=='freebsd-${LATEST_FREEBSD/./_}'].name" -o tsv | grep -q . && echo "$p"
+            done | head -1)
+          echo "Latest: OPNsense $LATEST_OPN ($LATEST_OPN_POINT), FreeBSD image $LATEST_FREEBSD ($FREEBSD_PUB)"
+          [ -n "$LATEST_OPN" ] && [ -n "$LATEST_FREEBSD" ] || { echo "::error::Could not determine the latest releases"; exit 1; }
+          { echo "LATEST_OPN=$LATEST_OPN"; echo "LATEST_OPN_POINT=$LATEST_OPN_POINT"
+            echo "LATEST_FREEBSD=$LATEST_FREEBSD"; echo "FREEBSD_PUB=$FREEBSD_PUB"; } >> "$GITHUB_ENV"
+
+      - name: Open issues for new releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+          gh label create "$LABEL" --color 0E8A16 --description "New OPNsense or FreeBSD release to onboard" --force >/dev/null
+
+          open_issue() {  # <title> <body>
+            if gh issue list --label "$LABEL" --state all --search "\"$1\" in:title" --json title --jq '.[].title' | grep -qxF "$1"; then
+              echo "Issue already exists: $1"
+            else
+              gh issue create --title "$1" --label "$LABEL" --body "$2"
+            fi
+          }
+
+          STEPS="### Next steps
+          Follow \`.claude/skills/new-opnsense-release/SKILL.md\` on \`$SOURCE_BRANCH\` (ask Claude Code: *\"onboard the new OPNsense release\"*):
+          1. Check which FreeBSD version the OPNsense series is built on: \`opnsense-bootstrap\` only installs a series on the same FreeBSD **major** version as the image.
+          2. Check the image's Python is below 3.12 (the FreeBSD Custom Script extension 1.x fails on 3.12+).
+          3. Accept the image terms in each subscription that deploys it (legal agreement, needs your approval).
+          4. Update template, wizard and docs, then run the \`test-deployment\` skill.
+          5. Merge into \`$SOURCE_BRANCH\`, then \`master\`. The weekly deployment test then covers it."
+
+          FOUND=0
+          if newer "$LATEST_OPN" "$CUR_OPN"; then
+            FOUND=1
+            open_issue "OPNsense $LATEST_OPN is available" "OPNsense **$LATEST_OPN** (latest tag \`$LATEST_OPN_POINT\`) is out; \`$SOURCE_BRANCH\` deploys **$CUR_OPN** on FreeBSD $CUR_FREEBSD.
+
+          Release notes: https://docs.opnsense.org/releases.html
+
+          $STEPS"
+          fi
+          if newer "$LATEST_FREEBSD" "$CUR_FREEBSD"; then
+            FOUND=1
+            URN_OFFER="freebsd-${LATEST_FREEBSD/./_}"; URN_PLAN="${LATEST_FREEBSD/./_}-release-amd64-gen2-zfs"
+            open_issue "FreeBSD $LATEST_FREEBSD image is available in Azure" "Azure Marketplace has a **FreeBSD $LATEST_FREEBSD** image (publisher \`$FREEBSD_PUB\`, offer \`$URN_OFFER\`); \`$SOURCE_BRANCH\` uses **FreeBSD $CUR_FREEBSD**.
+
+          A newer minor release of the same major avoids long first-boot \`freebsd-update\` runs (\`OSProvisioningTimedOut\`). A new **major** version only works with an OPNsense series built on it.
+
+          List plans: \`az vm image list -l $LOCATION -p $FREEBSD_PUB -f $URN_OFFER --all -o table\`
+          Terms (needs approval): \`az vm image terms accept --publisher $FREEBSD_PUB --offer $URN_OFFER --plan $URN_PLAN\`
+
+          $STEPS"
+          fi
+          if [ $FOUND = 0 ]; then
+            echo "Up to date: OPNsense $CUR_OPN, FreeBSD $CUR_FREEBSD" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
