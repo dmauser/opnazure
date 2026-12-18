@@ -54,9 +54,6 @@
     },
     "WinUsername": {
       "value": "azureuser"
-    },
-    "WinPassword": {
-      "value": "P@ssw0rd!1234&Azure"
     }
   }
 }
