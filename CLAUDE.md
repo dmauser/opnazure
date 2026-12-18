@@ -35,6 +35,11 @@ CI (`.github/workflows/`):
 
 Branch flow: work on `dev`, PR into `master`.
 
+## Project skills
+
+- `.claude/skills/test-deployment` – real Azure deployment of a branch, WebGUI/password/HA checks (`opnlogin.py`), cleanup.
+- `.claude/skills/new-opnsense-release` – checklist for moving to a new OPNsense series / FreeBSD image.
+
 ## FreeBSD image and OPNsense version constraints
 
 These were found by test deployments (Dec 2026); check them before changing the image or `OpnVersion`:
