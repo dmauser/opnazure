@@ -132,7 +132,8 @@ jobs:
       - name: Test OPNsense Access
         run: |
           PIP=$(az network public-ip show -g '${{ env.RG }}' -n '${{ env.OPNsense-PIP }}' --query "ipAddress" -o tsv)
-          curl -k https://$PIP --verbose
+          # Waits for the reboot into OPNsense, then logs in as root (no OpnSensePassword is set: default password)
+          python3 .github/scripts/check_webgui.py opnsense "https://$PIP"
 
   Cleanup:
     runs-on: ubuntu-latest
