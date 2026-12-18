@@ -16,7 +16,9 @@ The template allows you to deploy an OPNsense Firewall VM using the opnsense-boo
 
 OPNSense is based in FreeBSD what is the official OS image publisher in Azure. This template deploys a FreeBSD 14.3 VM and installs OPNSense using the opnsense-bootstrap installation method. For the first deployment in an Azure Subscription it's ***required to accept the legal terms*** of the Offer with PublisherId: 'thefreebsdfoundation', OfferId: 'freebsd-14_3'.
 
-You can accept it using either Azure CLI or Azure PowerShell as follow:
+The deployment accepts these terms for you by default (`AcceptFreeBSDTerms` parameter, or the checkbox in the deployment wizard). This needs permission to deploy at the subscription scope (for example Owner or Contributor on the subscription). If you only have access to a resource group, set `AcceptFreeBSDTerms` to `false` and have someone with subscription access accept the terms once.
+
+You can also accept them yourself using either Azure CLI or Azure PowerShell as follow:
 
 ```bash
 az vm image terms accept --urn thefreebsdfoundation:freebsd-14_3:14_3-release-amd64-gen2-zfs:14.3.0 -o none
@@ -41,7 +43,8 @@ In case of Active-Active the URL should be <https://PublicIP:50443> for Primary 
 ## Dec-2026
 
 - Added the `OpnSensePassword` parameter to set the root (WebGUI/SSH) password at deployment time. In Active-Active it is also used as the HA sync password.
-- Updated FreeBSD to 14.3 (same FreeBSD base as OPNsense 26.1) and the Windows management VM to Windows 11 25H2. **New marketplace terms must be accepted for the 14.3 image** (see below).
+- Updated FreeBSD to 14.3 (same FreeBSD base as OPNsense 26.1) and the Windows management VM to Windows 11 25H2.
+- The deployment can now accept the FreeBSD marketplace terms itself (`AcceptFreeBSDTerms`, on by default).
 - The temporary provisioning password is now random on every deployment.
 - Boot diagnostics are enabled on all VMs (required for Serial Console).
 - Removed the Basic public IP SKU option (retired by Azure).

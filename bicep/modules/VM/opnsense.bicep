@@ -14,6 +14,8 @@ param InternalLoadBalancerBackendAddressPoolId string = ''
 param ExternalloadBalancerInboundNatRulesId string = ''
 param ShellScriptObj object = {}
 param multiNicSupport bool
+@sys.description('FreeBSD marketplace image: publisher, offer, sku')
+param freebsdImage object
 param Location string = resourceGroup().location
 
 var untrustedNicName = '${virtualMachineName}-Untrusted-NIC'
@@ -75,9 +77,9 @@ resource OPNsense 'Microsoft.Compute/virtualMachines@2023-07-01' = {
         createOption: 'FromImage'
       }
       imageReference: {
-        publisher: 'thefreebsdfoundation'
-        offer: 'freebsd-14_3'
-        sku: '14_3-release-amd64-gen2-zfs'
+        publisher: freebsdImage.publisher
+        offer: freebsdImage.offer
+        sku: freebsdImage.sku
         version: 'latest'
       }
     }
@@ -106,9 +108,9 @@ resource OPNsense 'Microsoft.Compute/virtualMachines@2023-07-01' = {
     }
   }
   plan: {
-    name: '14_3-release-amd64-gen2-zfs'
-    publisher: 'thefreebsdfoundation'
-    product: 'freebsd-14_3'
+    name: freebsdImage.sku
+    publisher: freebsdImage.publisher
+    product: freebsdImage.offer
   }
 }
 

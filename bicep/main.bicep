@@ -76,11 +76,19 @@ param DeployWindowsSubnet string = '10.0.2.0/24'
 
 param Location string = resourceGroup().location
 
+@sys.description('Accept the FreeBSD marketplace image terms in this subscription as part of the deployment (same as az vm image terms accept). Requires permission to deploy at subscription scope; set to false if the terms are already accepted or you lack that permission.')
+param AcceptFreeBSDTerms bool = true
+
 @sys.description('Temporary password for the FreeBSD azureuser account used only during provisioning. Leave the default: a random value is generated on each deployment.')
 @secure()
 param TempPassword string = newGuid()
 
 // Variables
+var freebsdImage = {
+  publisher: 'thefreebsdfoundation'
+  offer: 'freebsd-14_3'
+  sku: '14_3-release-amd64-gen2-zfs'
+}
 var TempUsername = 'azureuser'
 var OpnSensePasswordB64 = base64(OpnSensePassword)
 var untrustedSubnetName = 'Untrusted-Subnet'
@@ -111,6 +119,29 @@ var winvmnetworkSecurityGroupName = '${winvmName}-NSG'
 var winvmpublicipName = '${winvmName}-PublicIP'
 
 // Resources
+// Accept the FreeBSD marketplace terms (subscription scope): read the current
+// agreement, then send it back with accepted = true.
+module freebsdTermsRead 'modules/marketplace/terms-read.bicep' = if (AcceptFreeBSDTerms) {
+  name: 'freebsd-terms-read-${uniqueString(resourceGroup().id)}'
+  scope: subscription()
+  params: {
+    publisher: freebsdImage.publisher
+    product: freebsdImage.offer
+    plan: freebsdImage.sku
+  }
+}
+
+module freebsdTermsAccept 'modules/marketplace/terms-accept.bicep' = if (AcceptFreeBSDTerms) {
+  name: 'freebsd-terms-accept-${uniqueString(resourceGroup().id)}'
+  scope: subscription()
+  params: {
+    publisher: freebsdImage.publisher
+    product: freebsdImage.offer
+    plan: freebsdImage.sku
+    current: AcceptFreeBSDTerms ? freebsdTermsRead.outputs.properties : {}
+  }
+}
+
 // Create NSG
 module nsgopnsense 'modules/vnet/nsg.bicep' = {
   name: networkSecurityGroupName
@@ -413,6 +444,7 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Act
     TempPassword: TempPassword
     TempUsername: TempUsername
     multiNicSupport: true
+    freebsdImage: freebsdImage
     trustedSubnetId: trustedSubnet.id
     untrustedSubnetId: untrustedSubnet.id
     virtualMachineName: VMOPNsenseSecondaryName
@@ -423,6 +455,7 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Act
     ExternalloadBalancerInboundNatRulesId: scenarioOption == 'Active-Active' ? elb.outputs.inboundNatRules[1].id : ''
   }
   dependsOn: [
+    freebsdTermsAccept
     vnet
     untrustedSubnet
     trustedSubnet
@@ -451,6 +484,7 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Activ
     TempPassword: TempPassword
     TempUsername: TempUsername
     multiNicSupport: true
+    freebsdImage: freebsdImage
     trustedSubnetId: trustedSubnet.id
     untrustedSubnetId: untrustedSubnet.id
     virtualMachineName: VMOPNsensePrimaryName
@@ -461,6 +495,7 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Activ
     ExternalloadBalancerInboundNatRulesId: scenarioOption == 'Active-Active' ? elb.outputs.inboundNatRules[0].id : ''
   }
   dependsOn: [
+    freebsdTermsAccept
     vnet
   ]
 }
@@ -486,6 +521,7 @@ module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNi
     TempPassword: TempPassword
     TempUsername: TempUsername
     multiNicSupport: true
+    freebsdImage: freebsdImage
     trustedSubnetId: trustedSubnet.id
     untrustedSubnetId: untrustedSubnet.id
     virtualMachineName: virtualMachineName
@@ -494,6 +530,7 @@ module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNi
     nsgId: nsgopnsense.outputs.nsgID
   }
   dependsOn: [
+    freebsdTermsAccept
     vnet
     trustedSubnet
   ]

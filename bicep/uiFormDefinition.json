@@ -58,6 +58,16 @@
                 "required": true
               },
               "visible": true
+            },
+            {
+              "name": "AcceptFreeBSDTerms",
+              "type": "Microsoft.Common.CheckBox",
+              "label": "Accept the FreeBSD 14.3 marketplace image terms in this subscription",
+              "toolTip": "OPNsense is installed on the FreeBSD 14.3 image published by The FreeBSD Foundation (thefreebsdfoundation / freebsd-14_3 / 14_3-release-amd64-gen2-zfs). Its terms must be accepted once per subscription. Leave checked to accept them during deployment (requires permission to deploy at subscription scope). Uncheck if they are already accepted or you accept them yourself with: az vm image terms accept --urn thefreebsdfoundation:freebsd-14_3:14_3-release-amd64-gen2-zfs:14.3.0",
+              "defaultValue": true,
+              "constraints": {
+                "required": false
+              }
             }
           ]
         },
@@ -401,6 +411,7 @@
         "ShellScriptName": "[steps('VirtualMachineConfig').ShellScriptName]",
         "OpnVersion": "[steps('VirtualMachineConfig').OpnVersion]",
         "WALinuxVersion": "[steps('VirtualMachineConfig').WALinuxVersion]",
+        "AcceptFreeBSDTerms": "[steps('OPNSenseScenario').AcceptFreeBSDTerms]",
         "OpnSensePassword": "[if(empty(steps('VirtualMachineConfig').OpnSensePassword),'opnsense',steps('VirtualMachineConfig').OpnSensePassword)]",
         "DeployWindows": "[steps('VirtualMachineConfig').DeployWindows]",
         "WinUsername": "[steps('VirtualMachineConfig').WinUsername]",

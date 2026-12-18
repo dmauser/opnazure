@@ -25,7 +25,7 @@ az deployment group validate -g <rg> -f bicep/main.bicep -p bicep/main.parameter
 az deployment group create   -g <rg> -f bicep/main.bicep -p bicep/main.parameters.json -p scenarioOption=TwoNics -p OpnScriptURI=https://raw.githubusercontent.com/dmauser/opnazure/<branch>/scripts/
 ```
 
-First deployment in a subscription requires accepting the marketplace terms:
+The template accepts the FreeBSD marketplace terms itself when `AcceptFreeBSDTerms` is true (default): `modules/marketplace/terms-read.bicep` reads the agreement at subscription scope and `terms-accept.bicep` PUTs it back (including its `signature`) with `accepted: true`, the same way `az vm image terms accept` does. The image is defined once in `main.bicep` (`freebsdImage`) and passed to the VM module. Manual equivalent:
 `az vm image terms accept --urn thefreebsdfoundation:freebsd-14_3:14_3-release-amd64-gen2-zfs:14.3.0`
 
 CI (`.github/workflows/`):
