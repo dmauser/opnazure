@@ -39,7 +39,7 @@ This template creates a FreeBSD 15.1 VM from the Azure Marketplace and converts 
 ### Azure portal
 
 1. Click **Deploy to Azure** above.
-2. Pick the scenario (*TwoNics* or *Active-Active*), the VM name and size, and an **OPNsense password**.
+2. Pick the scenario (*TwoNics* or *Active-Active*), the VM name and size, an **OPNsense password** and your **management source IP**.
 3. Choose a new VNet or your existing VNet and subnets, then create.
 4. After about 10 minutes (TwoNics) or 20 minutes (Active-Active), open the WebGUI URL from the deployment outputs and sign in as `root`.
 
@@ -50,7 +50,7 @@ az group create -n opnsense-rg -l eastus
 
 # TwoNics, new VNet
 az deployment group create -g opnsense-rg -f bicep/main.bicep -p bicep/main.parameters.json \
-  -p scenarioOption=TwoNics OpnSensePassword='<your password>'
+  -p scenarioOption=TwoNics OpnSensePassword='<your password>' ManagementSourceIP=<your public IP>/32
 
 # Active-Active in an existing VNet
 az deployment group create -g opnsense-rg -f bicep/main.bicep -p bicep/main.parameters.json \
@@ -115,11 +115,11 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
 
 - Use a new VNet (default `10.0.0.0/16`, with `Untrusted-Subnet` `10.0.0.0/24` and `Trusted-Subnet` `10.0.1.0/24`) or your existing VNet and subnets.
 - Give each firewall an untrusted NIC (WAN) and a trusted NIC (LAN), both with IP forwarding.
-- Attach an NSG named `<VM name>-NSG` to every NIC that allows all traffic: filtering is done by OPNsense.
+- Attach an NSG named `<VM name>-NSG` to every NIC. It allows all traffic (filtering is done by OPNsense), except that with `ManagementSourceIP` set, the WebGUI (TCP 443) and SSH (TCP 22) only accept that source from the internet.
 - Can add a Windows 11 management VM in its own subnet, with a route table that sends `0.0.0.0/0` to the firewall.
 
 > [!WARNING]
-> The optional Windows VM gets its own public IP, and its NSG allows RDP (TCP 3389) from **any** source. Restrict the source to your own IP after deployment, or remove the public IP.
+> With the default `ManagementSourceIP` of `*`, the WebGUI and the optional Windows VM's RDP (TCP 3389, on its own public IP) are reachable from **any** source. Set `ManagementSourceIP` to your public IP (for example `203.0.113.10/32`) to restrict them.
 
 **Active-Active details:** OPNsense answers the load balancers' health probes (TCP 443), the external load balancer's public IP is configured as a virtual IP for floating-IP rules, and the external load balancer has an example floating-IP rule for TCP 3389 plus an outbound SNAT rule for both firewalls.
 
@@ -135,6 +135,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `virtualMachineName` | *(required)* | Firewall VM name. Active-Active appends `-Primary` and `-Secondary` |
 | `virtualMachineSize` | `Standard_B2s` | Must support 2 NICs |
 | `OpnSensePassword` | `opnsense` | Root password for the WebGUI and SSH (8–72 characters). In Active-Active it is also the HA sync password |
+| `ManagementSourceIP` | `*` | Public IP or CIDR allowed to reach the WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the Windows VM. `*` allows any source. If you publish your own service on TCP 443 or 22 through the firewall, keep `*` or add an NSG rule for it |
 | `OpnVersion` | `26.7` | OPNsense series to install. Must be 26.7 or later ([why](#known-limitations)) |
 | `AcceptFreeBSDTerms` | `true` | Accept the FreeBSD image terms during deployment (needs subscription-scope rights) |
 | `existingvirtualNetwork` | `new` | `new` or `existing` |
@@ -235,6 +236,7 @@ The Deployment Checkers use the scripts from the branch they run on. All workflo
 ### Dec-2026
 
 - **OPNsense 26.7** is the default, installed on **FreeBSD 15.1** (publisher `freebsd`). Windows management VM updated to Windows 11 25H2.
+- New `ManagementSourceIP` parameter restricts the WebGUI, SSH and the Windows VM's RDP to your IP.
 - New `OpnSensePassword` parameter sets the root password (and the HA sync password in Active-Active) at deployment time.
 - The deployment can accept the FreeBSD image terms itself (`AcceptFreeBSDTerms`, on by default).
 - Fixed: script arguments could shift when an optional value was empty, so TwoNics and the Active-Active Secondary always kept the default password.
