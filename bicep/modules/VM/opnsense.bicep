@@ -3,18 +3,19 @@ param trustedSubnetId string = ''
 param publicIPId string = ''
 param virtualMachineName string
 param TempUsername string
-#disable-next-line secure-secrets-in-params
+@secure()
 param TempPassword string
 param virtualMachineSize string
 param OPNScriptURI string
 param ShellScriptName string
-//param ShellScriptParameters string = ''
 param nsgId string = ''
 param ExternalLoadBalancerBackendAddressPoolId string = ''
 param InternalLoadBalancerBackendAddressPoolId string = ''
 param ExternalloadBalancerInboundNatRulesId string = ''
 param ShellScriptObj object = {}
 param multiNicSupport bool
+@sys.description('FreeBSD marketplace image: publisher, offer, sku')
+param freebsdImage object
 param Location string = resourceGroup().location
 
 var untrustedNicName = '${virtualMachineName}-Untrusted-NIC'
@@ -66,14 +67,19 @@ resource OPNsense 'Microsoft.Compute/virtualMachines@2023-07-01' = {
     hardwareProfile: {
       vmSize: virtualMachineSize
     }
+    diagnosticsProfile: {
+      bootDiagnostics: {
+        enabled: true // managed storage; required for Serial Console
+      }
+    }
     storageProfile: {
       osDisk: {
         createOption: 'FromImage'
       }
       imageReference: {
-        publisher: 'thefreebsdfoundation'
-        offer: 'freebsd-14_1'
-        sku: '14_1-release-amd64-gen2-zfs'
+        publisher: freebsdImage.publisher
+        offer: freebsdImage.offer
+        sku: freebsdImage.sku
         version: 'latest'
       }
     }
@@ -102,9 +108,9 @@ resource OPNsense 'Microsoft.Compute/virtualMachines@2023-07-01' = {
     }
   }
   plan: {
-    name: '14_1-release-amd64-gen2-zfs'
-    publisher: 'thefreebsdfoundation'
-    product: 'freebsd-14_1'
+    name: freebsdImage.sku
+    publisher: freebsdImage.publisher
+    product: freebsdImage.offer
   }
 }
 
@@ -117,11 +123,15 @@ resource vmext 'Microsoft.Compute/virtualMachines/extensions@2023-07-01' = {
     type: 'CustomScriptForLinux'
     typeHandlerVersion: '1.5'
     autoUpgradeMinorVersion: false
-    settings:{
-      fileUris: [
-        '${OPNScriptURI}${ShellScriptName}'
-      ]
-      commandToExecute: 'sh ${ShellScriptName} ${ShellScriptObj.OpnScriptURI} ${ShellScriptObj.OpnVersion} ${ShellScriptObj.WALinuxVersion} ${ShellScriptObj.OpnType} ${!empty(ShellScriptObj.TrustedSubnetName) ? contains(trustedSubnet.properties, 'addressPrefixes') ? trustedSubnet.properties.addressPrefixes[0] : trustedSubnet.properties.addressPrefix : ''} ${!empty(ShellScriptObj.WindowsSubnetName) ? contains(windowsvmsubnet.properties, 'addressPrefixes') ? windowsvmsubnet.properties.addressPrefixes[0] : windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'} ${ShellScriptObj.publicIPAddress} ${ShellScriptObj.opnSenseSecondarytrustedNicIP}'
+    // No fileUris: CustomScriptForLinux 1.x (the only version supported on
+    // FreeBSD) crashes on Python >= 3.11 when post-processing downloaded files
+    // (open(..., 'rU')). The command downloads the script itself instead.
+    // The extension runs the command without a shell, hence the sh -c wrapper.
+    // Every argument is quoted so empty ones (e.g. ELB IP for TwoNics) keep
+    // their position; otherwise later arguments such as the password shift.
+    settings: {}
+    protectedSettings: {
+      commandToExecute: '/bin/sh -c \'fetch -q "${OPNScriptURI}${ShellScriptName}" && exec sh "${ShellScriptName}" "${ShellScriptObj.OpnScriptURI}" "${ShellScriptObj.OpnVersion}" "${ShellScriptObj.WALinuxVersion}" "${ShellScriptObj.OpnType}" "${!empty(ShellScriptObj.TrustedSubnetName) ? cidrHost(contains(trustedSubnet.properties, 'addressPrefixes') ? trustedSubnet.properties.addressPrefixes[0] : trustedSubnet.properties.addressPrefix, 0) : ''}" "${!empty(ShellScriptObj.WindowsSubnetName) ? contains(windowsvmsubnet.properties, 'addressPrefixes') ? windowsvmsubnet.properties.addressPrefixes[0] : windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'}" "${ShellScriptObj.publicIPAddress}" "${ShellScriptObj.opnSenseSecondarytrustedNicIP}" "${ShellScriptObj.OpnSensePasswordB64}"\''
     }
   }
 }

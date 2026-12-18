@@ -25,7 +25,5 @@ resource lb 'Microsoft.Network/loadBalancers@2023-05-01' = {
 }
 
 output backendAddressPools array = lb.properties.backendAddressPools
-//output frontendIP string = contains(lb.properties.frontendIPConfigurations[0].properties.privateIPAddress,'.') ? '' :lb.properties.frontendIPConfigurations[0].properties.privateIPAddress
-//output test string = lb.properties.frontendIPConfigurations[0].privateIPAddress
 output frontendIP object = lb.properties.frontendIPConfigurations[0].properties
 output inboundNatRules array = lb.properties.inboundNatRules

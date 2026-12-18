@@ -4,8 +4,8 @@
   "metadata": {
     "_generator": {
       "name": "bicep",
-      "version": "0.41.2.15936",
-      "templateHash": "225539892994185229"
+      "version": "0.49.2.45890",
+      "templateHash": "5653310613374000109"
     }
   },
   "parameters": {
@@ -88,11 +88,10 @@
       "type": "string",
       "defaultValue": "Standard",
       "allowedValues": [
-        "Basic",
         "Standard"
       ],
       "metadata": {
-        "description": "Specify Public IP SKU either Basic (lowest cost) or Standard (Required for HA LB)\""
+        "description": "Public IP SKU. Only Standard is supported (Basic public IPs were retired by Azure)."
       }
     },
     "OpnScriptURI": {
@@ -111,9 +110,9 @@
     },
     "OpnVersion": {
       "type": "string",
-      "defaultValue": "26.1",
+      "defaultValue": "26.7",
       "metadata": {
-        "description": "OPN Version"
+        "description": "OPNsense series to install (26.7 or later). The template uses the FreeBSD 15.1 image, and opnsense-bootstrap only installs a series built on the same FreeBSD major version."
       }
     },
     "WALinuxVersion": {
@@ -121,6 +120,14 @@
       "defaultValue": "2.15.0.1",
       "metadata": {
         "description": "Azure WALinux agent Version"
+      }
+    },
+    "OpnSensePassword": {
+      "type": "securestring",
+      "defaultValue": "opnsense",
+      "minLength": 8,
+      "metadata": {
+        "description": "OPNsense admin (root) password. Passed securely to the VM and hashed with bcrypt before injection into config.xml. Default: opnsense"
       }
     },
     "DeployWindows": {
@@ -148,7 +155,7 @@
       "type": "string",
       "defaultValue": "",
       "metadata": {
-        "description": "Existing Windows Subnet Name. Only requried in case of deploying Windows in a exising subnet."
+        "description": "Existing Windows Subnet Name. Only required when deploying Windows in an existing subnet."
       }
     },
     "DeployWindowsSubnet": {
@@ -161,11 +168,30 @@
     "Location": {
       "type": "string",
       "defaultValue": "[resourceGroup().location]"
+    },
+    "AcceptFreeBSDTerms": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Accept the FreeBSD marketplace image terms in this subscription as part of the deployment (same as az vm image terms accept). Requires permission to deploy at subscription scope; set to false if the terms are already accepted or you lack that permission."
+      }
+    },
+    "TempPassword": {
+      "type": "securestring",
+      "defaultValue": "[newGuid()]",
+      "metadata": {
+        "description": "Temporary password for the FreeBSD azureuser account used only during provisioning. Leave the default: a random value is generated on each deployment."
+      }
     }
   },
   "variables": {
+    "freebsdImage": {
+      "publisher": "freebsd",
+      "offer": "freebsd-15_1",
+      "sku": "15_1-release-amd64-gen2-zfs"
+    },
     "TempUsername": "azureuser",
-    "TempPassword": "[guid(subscription().id, resourceGroup().id)]",
+    "OpnSensePasswordB64": "[base64(parameters('OpnSensePassword'))]",
     "untrustedSubnetName": "Untrusted-Subnet",
     "trustedSubnetName": "Trusted-Subnet",
     "VMOPNsensePrimaryName": "[format('{0}-Primary', parameters('virtualMachineName'))]",
@@ -193,6 +219,125 @@
     "winvmpublicipName": "[format('{0}-PublicIP', variables('winvmName'))]"
   },
   "resources": [
+    {
+      "condition": "[parameters('AcceptFreeBSDTerms')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('freebsd-terms-read-{0}', uniqueString(resourceGroup().id))]",
+      "subscriptionId": "[subscription().subscriptionId]",
+      "location": "[resourceGroup().location]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "publisher": {
+            "value": "[variables('freebsdImage').publisher]"
+          },
+          "product": {
+            "value": "[variables('freebsdImage').offer]"
+          },
+          "plan": {
+            "value": "[variables('freebsdImage').sku]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "17857287271775117079"
+            }
+          },
+          "parameters": {
+            "publisher": {
+              "type": "string"
+            },
+            "product": {
+              "type": "string"
+            },
+            "plan": {
+              "type": "string"
+            }
+          },
+          "resources": [],
+          "outputs": {
+            "properties": {
+              "type": "object",
+              "value": "[reference(subscriptionResourceId('Microsoft.MarketplaceOrdering/offerTypes/publishers/offers/plans/agreements', split(format('virtualmachine/{0}/{1}/{2}/current', parameters('publisher'), parameters('product'), parameters('plan')), '/')[0], split(format('virtualmachine/{0}/{1}/{2}/current', parameters('publisher'), parameters('product'), parameters('plan')), '/')[1], split(format('virtualmachine/{0}/{1}/{2}/current', parameters('publisher'), parameters('product'), parameters('plan')), '/')[2], split(format('virtualmachine/{0}/{1}/{2}/current', parameters('publisher'), parameters('product'), parameters('plan')), '/')[3], split(format('virtualmachine/{0}/{1}/{2}/current', parameters('publisher'), parameters('product'), parameters('plan')), '/')[4]), '2021-01-01')]"
+            }
+          }
+        }
+      }
+    },
+    {
+      "condition": "[parameters('AcceptFreeBSDTerms')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('freebsd-terms-accept-{0}', uniqueString(resourceGroup().id))]",
+      "subscriptionId": "[subscription().subscriptionId]",
+      "location": "[resourceGroup().location]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "publisher": {
+            "value": "[variables('freebsdImage').publisher]"
+          },
+          "product": {
+            "value": "[variables('freebsdImage').offer]"
+          },
+          "plan": {
+            "value": "[variables('freebsdImage').sku]"
+          },
+          "current": "[if(parameters('AcceptFreeBSDTerms'), createObject('value', reference(subscriptionResourceId('Microsoft.Resources/deployments', format('freebsd-terms-read-{0}', uniqueString(resourceGroup().id))), '2025-04-01').outputs.properties.value), createObject('value', createObject()))]"
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "10031953249216957679"
+            }
+          },
+          "parameters": {
+            "publisher": {
+              "type": "string"
+            },
+            "product": {
+              "type": "string"
+            },
+            "plan": {
+              "type": "string"
+            },
+            "current": {
+              "type": "object",
+              "metadata": {
+                "description": "Current agreement properties, from terms-read.bicep"
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.MarketplaceOrdering/offerTypes/publishers/offers/plans/agreements",
+              "apiVersion": "2021-01-01",
+              "name": "[format('virtualmachine/{0}/{1}/{2}/current', parameters('publisher'), parameters('product'), parameters('plan'))]",
+              "properties": "[union(parameters('current'), createObject('accepted', true()))]"
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "[subscriptionResourceId('Microsoft.Resources/deployments', format('freebsd-terms-read-{0}', uniqueString(resourceGroup().id)))]"
+      ]
+    },
     {
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
@@ -246,8 +391,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.41.2.15936",
-              "templateHash": "9736125486719907374"
+              "version": "0.49.2.45890",
+              "templateHash": "10156851595326194720"
             }
           },
           "parameters": {
@@ -311,8 +456,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.41.2.15936",
-              "templateHash": "15757332532365213320"
+              "version": "0.49.2.45890",
+              "templateHash": "10334781155773908898"
             }
           },
           "parameters": {
@@ -395,8 +540,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.41.2.15936",
-              "templateHash": "15784575677056673163"
+              "version": "0.49.2.45890",
+              "templateHash": "5528101844976011453"
             }
           },
           "parameters": {
@@ -568,8 +713,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.41.2.15936",
-              "templateHash": "7316187731990327606"
+              "version": "0.49.2.45890",
+              "templateHash": "11093822130742507352"
             }
           },
           "parameters": {
@@ -730,8 +875,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.41.2.15936",
-              "templateHash": "7316187731990327606"
+              "version": "0.49.2.45890",
+              "templateHash": "11093822130742507352"
             }
           },
           "parameters": {
@@ -832,7 +977,8 @@
               "TrustedSubnetName": "[format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName')))]",
               "WindowsSubnetName": "[if(parameters('DeployWindows'), format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingWindowsSubnet'), variables('windowsvmsubnetname'))), '')]",
               "publicIPAddress": "[reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value]",
-              "opnSenseSecondarytrustedNicIP": ""
+              "opnSenseSecondarytrustedNicIP": "",
+              "OpnSensePasswordB64": "[variables('OpnSensePasswordB64')]"
             }
           },
           "OPNScriptURI": {
@@ -842,13 +988,16 @@
             "value": "[parameters('ShellScriptName')]"
           },
           "TempPassword": {
-            "value": "[variables('TempPassword')]"
+            "value": "[parameters('TempPassword')]"
           },
           "TempUsername": {
             "value": "[variables('TempUsername')]"
           },
           "multiNicSupport": {
             "value": true
+          },
+          "freebsdImage": {
+            "value": "[variables('freebsdImage')]"
           },
           "trustedSubnetId": {
             "value": "[resourceId('Microsoft.Network/virtualNetworks/subnets', split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName'))), '/')[0], split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName'))), '/')[1])]"
@@ -875,8 +1024,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.41.2.15936",
-              "templateHash": "13177166160884431509"
+              "version": "0.49.2.45890",
+              "templateHash": "13107866317707181967"
             }
           },
           "parameters": {
@@ -898,7 +1047,7 @@
               "type": "string"
             },
             "TempPassword": {
-              "type": "string"
+              "type": "securestring"
             },
             "virtualMachineSize": {
               "type": "string"
@@ -932,6 +1081,12 @@
             "multiNicSupport": {
               "type": "bool"
             },
+            "freebsdImage": {
+              "type": "object",
+              "metadata": {
+                "description": "FreeBSD marketplace image: publisher, offer, sku"
+              }
+            },
             "Location": {
               "type": "string",
               "defaultValue": "[resourceGroup().location]"
@@ -956,14 +1111,19 @@
                 "hardwareProfile": {
                   "vmSize": "[parameters('virtualMachineSize')]"
                 },
+                "diagnosticsProfile": {
+                  "bootDiagnostics": {
+                    "enabled": true
+                  }
+                },
                 "storageProfile": {
                   "osDisk": {
                     "createOption": "FromImage"
                   },
                   "imageReference": {
-                    "publisher": "thefreebsdfoundation",
-                    "offer": "freebsd-14_1",
-                    "sku": "14_1-release-amd64-gen2-zfs",
+                    "publisher": "[parameters('freebsdImage').publisher]",
+                    "offer": "[parameters('freebsdImage').offer]",
+                    "sku": "[parameters('freebsdImage').sku]",
                     "version": "latest"
                   }
                 },
@@ -972,9 +1132,9 @@
                 }
               },
               "plan": {
-                "name": "14_1-release-amd64-gen2-zfs",
-                "publisher": "thefreebsdfoundation",
-                "product": "freebsd-14_1"
+                "name": "[parameters('freebsdImage').sku]",
+                "publisher": "[parameters('freebsdImage').publisher]",
+                "product": "[parameters('freebsdImage').offer]"
               },
               "dependsOn": [
                 "[resourceId('Microsoft.Resources/deployments', variables('trustedNicName'))]",
@@ -991,11 +1151,9 @@
                 "type": "CustomScriptForLinux",
                 "typeHandlerVersion": "1.5",
                 "autoUpgradeMinorVersion": false,
-                "settings": {
-                  "fileUris": [
-                    "[format('{0}{1}', parameters('OPNScriptURI'), parameters('ShellScriptName'))]"
-                  ],
-                  "commandToExecute": "[format('sh {0} {1} {2} {3} {4} {5} {6} {7} {8}', parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP)]"
+                "settings": {},
+                "protectedSettings": {
+                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('ShellScriptObj').OpnSensePasswordB64)]"
                 }
               },
               "dependsOn": [
@@ -1043,8 +1201,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.41.2.15936",
-                      "templateHash": "855039572727018889"
+                      "version": "0.49.2.45890",
+                      "templateHash": "13069493147092686467"
                     }
                   },
                   "parameters": {
@@ -1164,8 +1322,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.41.2.15936",
-                      "templateHash": "855039572727018889"
+                      "version": "0.49.2.45890",
+                      "templateHash": "13069493147092686467"
                     }
                   },
                   "parameters": {
@@ -1268,6 +1426,7 @@
       },
       "dependsOn": [
         "[resourceId('Microsoft.Resources/deployments', variables('externalLoadBalanceName'))]",
+        "[subscriptionResourceId('Microsoft.Resources/deployments', format('freebsd-terms-accept-{0}', uniqueString(resourceGroup().id)))]",
         "[resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('networkSecurityGroupName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName'))]",
@@ -1297,7 +1456,8 @@
               "TrustedSubnetName": "[format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName')))]",
               "WindowsSubnetName": "[if(parameters('DeployWindows'), format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingWindowsSubnet'), variables('windowsvmsubnetname'))), '')]",
               "publicIPAddress": "[reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value]",
-              "opnSenseSecondarytrustedNicIP": "[if(equals(parameters('scenarioOption'), 'Active-Active'), reference(resourceId('Microsoft.Resources/deployments', variables('VMOPNsenseSecondaryName')), '2025-04-01').outputs.trustedNicIP.value, '')]"
+              "opnSenseSecondarytrustedNicIP": "[if(equals(parameters('scenarioOption'), 'Active-Active'), reference(resourceId('Microsoft.Resources/deployments', variables('VMOPNsenseSecondaryName')), '2025-04-01').outputs.trustedNicIP.value, '')]",
+              "OpnSensePasswordB64": "[variables('OpnSensePasswordB64')]"
             }
           },
           "OPNScriptURI": {
@@ -1307,13 +1467,16 @@
             "value": "[parameters('ShellScriptName')]"
           },
           "TempPassword": {
-            "value": "[variables('TempPassword')]"
+            "value": "[parameters('TempPassword')]"
           },
           "TempUsername": {
             "value": "[variables('TempUsername')]"
           },
           "multiNicSupport": {
             "value": true
+          },
+          "freebsdImage": {
+            "value": "[variables('freebsdImage')]"
           },
           "trustedSubnetId": {
             "value": "[resourceId('Microsoft.Network/virtualNetworks/subnets', split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName'))), '/')[0], split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName'))), '/')[1])]"
@@ -1340,8 +1503,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.41.2.15936",
-              "templateHash": "13177166160884431509"
+              "version": "0.49.2.45890",
+              "templateHash": "13107866317707181967"
             }
           },
           "parameters": {
@@ -1363,7 +1526,7 @@
               "type": "string"
             },
             "TempPassword": {
-              "type": "string"
+              "type": "securestring"
             },
             "virtualMachineSize": {
               "type": "string"
@@ -1397,6 +1560,12 @@
             "multiNicSupport": {
               "type": "bool"
             },
+            "freebsdImage": {
+              "type": "object",
+              "metadata": {
+                "description": "FreeBSD marketplace image: publisher, offer, sku"
+              }
+            },
             "Location": {
               "type": "string",
               "defaultValue": "[resourceGroup().location]"
@@ -1421,14 +1590,19 @@
                 "hardwareProfile": {
                   "vmSize": "[parameters('virtualMachineSize')]"
                 },
+                "diagnosticsProfile": {
+                  "bootDiagnostics": {
+                    "enabled": true
+                  }
+                },
                 "storageProfile": {
                   "osDisk": {
                     "createOption": "FromImage"
                   },
                   "imageReference": {
-                    "publisher": "thefreebsdfoundation",
-                    "offer": "freebsd-14_1",
-                    "sku": "14_1-release-amd64-gen2-zfs",
+                    "publisher": "[parameters('freebsdImage').publisher]",
+                    "offer": "[parameters('freebsdImage').offer]",
+                    "sku": "[parameters('freebsdImage').sku]",
                     "version": "latest"
                   }
                 },
@@ -1437,9 +1611,9 @@
                 }
               },
               "plan": {
-                "name": "14_1-release-amd64-gen2-zfs",
-                "publisher": "thefreebsdfoundation",
-                "product": "freebsd-14_1"
+                "name": "[parameters('freebsdImage').sku]",
+                "publisher": "[parameters('freebsdImage').publisher]",
+                "product": "[parameters('freebsdImage').offer]"
               },
               "dependsOn": [
                 "[resourceId('Microsoft.Resources/deployments', variables('trustedNicName'))]",
@@ -1456,11 +1630,9 @@
                 "type": "CustomScriptForLinux",
                 "typeHandlerVersion": "1.5",
                 "autoUpgradeMinorVersion": false,
-                "settings": {
-                  "fileUris": [
-                    "[format('{0}{1}', parameters('OPNScriptURI'), parameters('ShellScriptName'))]"
-                  ],
-                  "commandToExecute": "[format('sh {0} {1} {2} {3} {4} {5} {6} {7} {8}', parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP)]"
+                "settings": {},
+                "protectedSettings": {
+                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('ShellScriptObj').OpnSensePasswordB64)]"
                 }
               },
               "dependsOn": [
@@ -1508,8 +1680,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.41.2.15936",
-                      "templateHash": "855039572727018889"
+                      "version": "0.49.2.45890",
+                      "templateHash": "13069493147092686467"
                     }
                   },
                   "parameters": {
@@ -1629,8 +1801,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.41.2.15936",
-                      "templateHash": "855039572727018889"
+                      "version": "0.49.2.45890",
+                      "templateHash": "13069493147092686467"
                     }
                   },
                   "parameters": {
@@ -1733,6 +1905,7 @@
       },
       "dependsOn": [
         "[resourceId('Microsoft.Resources/deployments', variables('externalLoadBalanceName'))]",
+        "[subscriptionResourceId('Microsoft.Resources/deployments', format('freebsd-terms-accept-{0}', uniqueString(resourceGroup().id)))]",
         "[resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('networkSecurityGroupName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('VMOPNsenseSecondaryName'))]",
@@ -1763,7 +1936,8 @@
               "TrustedSubnetName": "[format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName')))]",
               "WindowsSubnetName": "[if(parameters('DeployWindows'), format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingWindowsSubnet'), variables('windowsvmsubnetname'))), '')]",
               "publicIPAddress": "",
-              "opnSenseSecondarytrustedNicIP": ""
+              "opnSenseSecondarytrustedNicIP": "",
+              "OpnSensePasswordB64": "[variables('OpnSensePasswordB64')]"
             }
           },
           "OPNScriptURI": {
@@ -1773,13 +1947,16 @@
             "value": "[parameters('ShellScriptName')]"
           },
           "TempPassword": {
-            "value": "[variables('TempPassword')]"
+            "value": "[parameters('TempPassword')]"
           },
           "TempUsername": {
             "value": "[variables('TempUsername')]"
           },
           "multiNicSupport": {
             "value": true
+          },
+          "freebsdImage": {
+            "value": "[variables('freebsdImage')]"
           },
           "trustedSubnetId": {
             "value": "[resourceId('Microsoft.Network/virtualNetworks/subnets', split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName'))), '/')[0], split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName'))), '/')[1])]"
@@ -1806,8 +1983,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.41.2.15936",
-              "templateHash": "13177166160884431509"
+              "version": "0.49.2.45890",
+              "templateHash": "13107866317707181967"
             }
           },
           "parameters": {
@@ -1829,7 +2006,7 @@
               "type": "string"
             },
             "TempPassword": {
-              "type": "string"
+              "type": "securestring"
             },
             "virtualMachineSize": {
               "type": "string"
@@ -1863,6 +2040,12 @@
             "multiNicSupport": {
               "type": "bool"
             },
+            "freebsdImage": {
+              "type": "object",
+              "metadata": {
+                "description": "FreeBSD marketplace image: publisher, offer, sku"
+              }
+            },
             "Location": {
               "type": "string",
               "defaultValue": "[resourceGroup().location]"
@@ -1887,14 +2070,19 @@
                 "hardwareProfile": {
                   "vmSize": "[parameters('virtualMachineSize')]"
                 },
+                "diagnosticsProfile": {
+                  "bootDiagnostics": {
+                    "enabled": true
+                  }
+                },
                 "storageProfile": {
                   "osDisk": {
                     "createOption": "FromImage"
                   },
                   "imageReference": {
-                    "publisher": "thefreebsdfoundation",
-                    "offer": "freebsd-14_1",
-                    "sku": "14_1-release-amd64-gen2-zfs",
+                    "publisher": "[parameters('freebsdImage').publisher]",
+                    "offer": "[parameters('freebsdImage').offer]",
+                    "sku": "[parameters('freebsdImage').sku]",
                     "version": "latest"
                   }
                 },
@@ -1903,9 +2091,9 @@
                 }
               },
               "plan": {
-                "name": "14_1-release-amd64-gen2-zfs",
-                "publisher": "thefreebsdfoundation",
-                "product": "freebsd-14_1"
+                "name": "[parameters('freebsdImage').sku]",
+                "publisher": "[parameters('freebsdImage').publisher]",
+                "product": "[parameters('freebsdImage').offer]"
               },
               "dependsOn": [
                 "[resourceId('Microsoft.Resources/deployments', variables('trustedNicName'))]",
@@ -1922,11 +2110,9 @@
                 "type": "CustomScriptForLinux",
                 "typeHandlerVersion": "1.5",
                 "autoUpgradeMinorVersion": false,
-                "settings": {
-                  "fileUris": [
-                    "[format('{0}{1}', parameters('OPNScriptURI'), parameters('ShellScriptName'))]"
-                  ],
-                  "commandToExecute": "[format('sh {0} {1} {2} {3} {4} {5} {6} {7} {8}', parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP)]"
+                "settings": {},
+                "protectedSettings": {
+                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('ShellScriptObj').OpnSensePasswordB64)]"
                 }
               },
               "dependsOn": [
@@ -1974,8 +2160,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.41.2.15936",
-                      "templateHash": "855039572727018889"
+                      "version": "0.49.2.45890",
+                      "templateHash": "13069493147092686467"
                     }
                   },
                   "parameters": {
@@ -2095,8 +2281,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.41.2.15936",
-                      "templateHash": "855039572727018889"
+                      "version": "0.49.2.45890",
+                      "templateHash": "13069493147092686467"
                     }
                   },
                   "parameters": {
@@ -2198,6 +2384,7 @@
         }
       },
       "dependsOn": [
+        "[subscriptionResourceId('Microsoft.Resources/deployments', format('freebsd-terms-accept-{0}', uniqueString(resourceGroup().id)))]",
         "[resourceId('Microsoft.Resources/deployments', variables('networkSecurityGroupName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName'))]",
         "[resourceId('Microsoft.Resources/deployments', parameters('virtualNetworkName'))]"
@@ -2257,8 +2444,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.41.2.15936",
-              "templateHash": "9736125486719907374"
+              "version": "0.49.2.45890",
+              "templateHash": "10156851595326194720"
             }
           },
           "parameters": {
@@ -2334,8 +2521,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.41.2.15936",
-              "templateHash": "15784575677056673163"
+              "version": "0.49.2.45890",
+              "templateHash": "5528101844976011453"
             }
           },
           "parameters": {
@@ -2405,8 +2592,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.41.2.15936",
-              "templateHash": "11300237697152405636"
+              "version": "0.49.2.45890",
+              "templateHash": "11551614576842136890"
             }
           },
           "parameters": {
@@ -2471,8 +2658,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.41.2.15936",
-              "templateHash": "16296265924225491637"
+              "version": "0.49.2.45890",
+              "templateHash": "12128720787495919723"
             }
           },
           "parameters": {
@@ -2540,8 +2727,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.41.2.15936",
-              "templateHash": "3666805275663742103"
+              "version": "0.49.2.45890",
+              "templateHash": "1760002418202362048"
             }
           },
           "parameters": {
@@ -2558,7 +2745,7 @@
               "type": "string"
             },
             "TempPassword": {
-              "type": "string"
+              "type": "securestring"
             },
             "virtualMachineSize": {
               "type": "string"
@@ -2589,6 +2776,11 @@
                 "hardwareProfile": {
                   "vmSize": "[parameters('virtualMachineSize')]"
                 },
+                "diagnosticsProfile": {
+                  "bootDiagnostics": {
+                    "enabled": true
+                  }
+                },
                 "storageProfile": {
                   "osDisk": {
                     "createOption": "FromImage"
@@ -2596,7 +2788,7 @@
                   "imageReference": {
                     "publisher": "MicrosoftWindowsDesktop",
                     "offer": "windows-11",
-                    "sku": "win11-23h2-pro",
+                    "sku": "win11-25h2-pro",
                     "version": "latest"
                   }
                 },
@@ -2650,8 +2842,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.41.2.15936",
-                      "templateHash": "855039572727018889"
+                      "version": "0.49.2.45890",
+                      "templateHash": "13069493147092686467"
                     }
                   },
                   "parameters": {
@@ -2752,5 +2944,19 @@
         "[resourceId('Microsoft.Resources/deployments', variables('winvmpublicipName'))]"
       ]
     }
-  ]
+  ],
+  "outputs": {
+    "publicIPAddress": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value]"
+    },
+    "opnSenseWebGuiUrls": {
+      "type": "array",
+      "value": "[if(equals(parameters('scenarioOption'), 'Active-Active'), createArray(format('https://{0}:50443', reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value), format('https://{0}:50444', reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value)), createArray(format('https://{0}', reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value)))]"
+    },
+    "trustedNextHopIP": {
+      "type": "string",
+      "value": "[if(equals(parameters('scenarioOption'), 'Active-Active'), reference(resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName')), '2025-04-01').outputs.frontendIP.value.privateIPAddress, reference(resourceId('Microsoft.Resources/deployments', format('{0}-TwoNics', parameters('virtualMachineName'))), '2025-04-01').outputs.trustedNicIP.value)]"
+    }
+  }
 }

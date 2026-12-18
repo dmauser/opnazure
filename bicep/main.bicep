@@ -35,9 +35,8 @@ param existingUntrustedSubnetName string = ''
 @sys.description('Trusted-Subnet Name. Only required if you want to use an existing VNet and Subnet.')
 param existingTrustedSubnetName string = ''
 
-@sys.description('Specify Public IP SKU either Basic (lowest cost) or Standard (Required for HA LB)"')
+@sys.description('Public IP SKU. Only Standard is supported (Basic public IPs were retired by Azure).')
 @allowed([
-  'Basic'
   'Standard'
 ])
 param PublicIPAddressSku string = 'Standard'
@@ -48,11 +47,16 @@ param OpnScriptURI string = 'https://raw.githubusercontent.com/dmauser/opnazure/
 @sys.description('Shell Script to be executed')
 param ShellScriptName string = 'configureopnsense.sh'
 
-@sys.description('OPN Version')
-param OpnVersion string = '26.1'
+@sys.description('OPNsense series to install (26.7 or later). The template uses the FreeBSD 15.1 image, and opnsense-bootstrap only installs a series built on the same FreeBSD major version.')
+param OpnVersion string = '26.7'
 
 @sys.description('Azure WALinux agent Version')
 param WALinuxVersion string = '2.15.0.1'
+
+@sys.description('OPNsense admin (root) password. Passed securely to the VM and hashed with bcrypt before injection into config.xml. Default: opnsense')
+@secure()
+@minLength(8)
+param OpnSensePassword string = 'opnsense'
 
 @sys.description('Deploy Windows VM Trusted Subnet')
 param DeployWindows bool = false
@@ -64,7 +68,7 @@ param WinUsername string = ''
 @secure()
 param WinPassword string = ''
 
-@sys.description('Existing Windows Subnet Name. Only requried in case of deploying Windows in a exising subnet.')
+@sys.description('Existing Windows Subnet Name. Only required when deploying Windows in an existing subnet.')
 param existingWindowsSubnet string = ''
 
 @sys.description('In case of deploying Windows in a New VNet this will be the Windows VM Subnet Address Space')
@@ -72,9 +76,30 @@ param DeployWindowsSubnet string = '10.0.2.0/24'
 
 param Location string = resourceGroup().location
 
+@sys.description('Accept the FreeBSD marketplace image terms in this subscription as part of the deployment (same as az vm image terms accept). Requires permission to deploy at subscription scope; set to false if the terms are already accepted or you lack that permission.')
+param AcceptFreeBSDTerms bool = true
+
+@sys.description('Temporary password for the FreeBSD azureuser account used only during provisioning. Leave the default: a random value is generated on each deployment.')
+@secure()
+param TempPassword string = newGuid()
+
 // Variables
+// FreeBSD image constraints (see CLAUDE.md):
+// - opnsense-bootstrap only installs an OPNsense series built on the same
+//   FreeBSD major version (26.7 -> FreeBSD 15).
+// - Use a current minor release: on first boot the image runs freebsd-update
+//   before the Azure agent reports ready, and an old/EOL image has so many
+//   patches that VM provisioning times out (OSProvisioningTimedOut).
+// - The image's Python must still run CustomScriptForLinux 1.x (the only
+//   version supported on FreeBSD): it imports 'imp', removed in Python 3.12.
+//   FreeBSD 14.5 ships 3.12 and fails; FreeBSD 15.1 ships 3.11 and works.
+var freebsdImage = {
+  publisher: 'freebsd'
+  offer: 'freebsd-15_1'
+  sku: '15_1-release-amd64-gen2-zfs'
+}
 var TempUsername = 'azureuser'
-var TempPassword = guid(subscription().id,resourceGroup().id)
+var OpnSensePasswordB64 = base64(OpnSensePassword)
 var untrustedSubnetName = 'Untrusted-Subnet'
 var trustedSubnetName = 'Trusted-Subnet'
 var VMOPNsensePrimaryName = '${virtualMachineName}-Primary'
@@ -103,6 +128,29 @@ var winvmnetworkSecurityGroupName = '${winvmName}-NSG'
 var winvmpublicipName = '${winvmName}-PublicIP'
 
 // Resources
+// Accept the FreeBSD marketplace terms (subscription scope): read the current
+// agreement, then send it back with accepted = true.
+module freebsdTermsRead 'modules/marketplace/terms-read.bicep' = if (AcceptFreeBSDTerms) {
+  name: 'freebsd-terms-read-${uniqueString(resourceGroup().id)}'
+  scope: subscription()
+  params: {
+    publisher: freebsdImage.publisher
+    product: freebsdImage.offer
+    plan: freebsdImage.sku
+  }
+}
+
+module freebsdTermsAccept 'modules/marketplace/terms-accept.bicep' = if (AcceptFreeBSDTerms) {
+  name: 'freebsd-terms-accept-${uniqueString(resourceGroup().id)}'
+  scope: subscription()
+  params: {
+    publisher: freebsdImage.publisher
+    product: freebsdImage.offer
+    plan: freebsdImage.sku
+    current: AcceptFreeBSDTerms ? freebsdTermsRead.outputs.properties : {}
+  }
+}
+
 // Create NSG
 module nsgopnsense 'modules/vnet/nsg.bicep' = {
   name: networkSecurityGroupName
@@ -389,7 +437,6 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Act
   name: VMOPNsenseSecondaryName
   params: {
     Location: Location
-    //ShellScriptParameters: '${OpnScriptURI} Secondary ${trustedSubnet.properties.addressPrefix} ${DeployWindows ? windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'} ${publicip.outputs.publicipAddress}'
     ShellScriptObj: {
       OpnScriptURI: OpnScriptURI
       OpnVersion: OpnVersion
@@ -399,12 +446,14 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Act
       WindowsSubnetName: DeployWindows ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
       publicIPAddress: publicip.outputs.publicipAddress
       opnSenseSecondarytrustedNicIP: ''
+      OpnSensePasswordB64: OpnSensePasswordB64
     }
     OPNScriptURI: OpnScriptURI
     ShellScriptName: ShellScriptName
     TempPassword: TempPassword
     TempUsername: TempUsername
     multiNicSupport: true
+    freebsdImage: freebsdImage
     trustedSubnetId: trustedSubnet.id
     untrustedSubnetId: untrustedSubnet.id
     virtualMachineName: VMOPNsenseSecondaryName
@@ -415,6 +464,7 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Act
     ExternalloadBalancerInboundNatRulesId: scenarioOption == 'Active-Active' ? elb.outputs.inboundNatRules[1].id : ''
   }
   dependsOn: [
+    freebsdTermsAccept
     vnet
     untrustedSubnet
     trustedSubnet
@@ -427,7 +477,6 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Activ
   name: VMOPNsensePrimaryName
   params: {
     Location: Location
-    //ShellScriptParameters: '${OpnScriptURI} Primary ${TrustedSubnetCIDR} ${DeployWindows ? windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'} ${publicip.outputs.publicipAddress} ${opnSenseSecondary.outputs.trustedNicIP}'
     ShellScriptObj: {
       OpnScriptURI: OpnScriptURI
       OpnVersion: OpnVersion
@@ -437,12 +486,14 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Activ
       WindowsSubnetName: DeployWindows ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
       publicIPAddress: publicip.outputs.publicipAddress
       opnSenseSecondarytrustedNicIP: scenarioOption == 'Active-Active' ? opnSenseSecondary.outputs.trustedNicIP : ''
+      OpnSensePasswordB64: OpnSensePasswordB64
     }
     OPNScriptURI: OpnScriptURI
     ShellScriptName: ShellScriptName
     TempPassword: TempPassword
     TempUsername: TempUsername
     multiNicSupport: true
+    freebsdImage: freebsdImage
     trustedSubnetId: trustedSubnet.id
     untrustedSubnetId: untrustedSubnet.id
     virtualMachineName: VMOPNsensePrimaryName
@@ -453,6 +504,7 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Activ
     ExternalloadBalancerInboundNatRulesId: scenarioOption == 'Active-Active' ? elb.outputs.inboundNatRules[0].id : ''
   }
   dependsOn: [
+    freebsdTermsAccept
     vnet
   ]
 }
@@ -462,7 +514,6 @@ module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNi
   name: '${virtualMachineName}-TwoNics'
   params: {
     Location: Location
-    //ShellScriptParameters: '${OpnScriptURI} TwoNics ${trustedSubnet.properties.addressPrefix} ${DeployWindows ? windowsvmsubnet.properties.addressPrefix: '1.1.1.1/32'}'
     ShellScriptObj: {
       OpnScriptURI: OpnScriptURI
       OpnVersion: OpnVersion
@@ -472,12 +523,14 @@ module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNi
       WindowsSubnetName: DeployWindows ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
       publicIPAddress: ''
       opnSenseSecondarytrustedNicIP: ''
+      OpnSensePasswordB64: OpnSensePasswordB64
     }
     OPNScriptURI: OpnScriptURI
     ShellScriptName: ShellScriptName
     TempPassword: TempPassword
     TempUsername: TempUsername
     multiNicSupport: true
+    freebsdImage: freebsdImage
     trustedSubnetId: trustedSubnet.id
     untrustedSubnetId: untrustedSubnet.id
     virtualMachineName: virtualMachineName
@@ -486,6 +539,7 @@ module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNi
     nsgId: nsgopnsense.outputs.nsgID
   }
   dependsOn: [
+    freebsdTermsAccept
     vnet
     trustedSubnet
   ]
@@ -600,3 +654,13 @@ module winvm 'modules/VM/windows11-vm.bicep' = if (DeployWindows) {
     opnSenseTwoNics
   ]
 }
+
+// Outputs
+output publicIPAddress string = publicip.outputs.publicipAddress
+output opnSenseWebGuiUrls array = scenarioOption == 'Active-Active' ? [
+  'https://${publicip.outputs.publicipAddress}:50443'
+  'https://${publicip.outputs.publicipAddress}:50444'
+] : [
+  'https://${publicip.outputs.publicipAddress}'
+]
+output trustedNextHopIP string = scenarioOption == 'Active-Active' ? ilb.outputs.frontendIP.privateIPAddress : opnSenseTwoNics.outputs.trustedNicIP

@@ -3,5 +3,5 @@
   "description": "This template allows you to deploy an OPNsense VM Firewall.",
   "summary": "This template allows you to deploy an OPNsense Firewall VM using the opnsense-bootsrtap installation method. This will overwrite the base FreeBSD installation.",
   "githubUsername": "dmauser",
-  "dateUpdated": "2019-22-04"
+  "dateUpdated": "2026-12-18"
 }
