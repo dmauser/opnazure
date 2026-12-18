@@ -5,10 +5,10 @@ name: Weekly Deployment Test
 # and always deletes the test resource groups.
 #
 # Prerequisites
-# - AZURE_CREDENTIALS secret: service principal JSON for azure/login
-#   (https://github.com/Azure/login#login-with-a-service-principal-secret).
-#   It needs Contributor on the subscription: the template creates resource
-#   groups' content and accepts the FreeBSD image terms at subscription scope.
+# - AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID secrets: an Entra app
+#   with a GitHub federated credential (OIDC, no stored password) for
+#   repo:dmauser/opnazure:ref:refs/heads/master. It needs Contributor on the
+#   subscription: the template accepts the FreeBSD image terms at subscription scope.
 # - vCPU quota for 12 B-series vCPUs in the test region (the 4 jobs run in parallel).
 #
 # GitHub runs scheduled workflows only from the default branch (master).
@@ -21,6 +21,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: weekly-deployment-test
@@ -54,7 +55,9 @@ jobs:
       - name: Azure login
         uses: azure/login@v2
         with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Generate the OPNsense password
         run: |
