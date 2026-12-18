@@ -3,6 +3,7 @@
 | CI Name | Actions Workflow | CI Status |
 |--------|--------|--------|
 | BicepBuild | [bicepBuild.yml](./.github/workflows/bicepBuild.yml) | [![bicepBuildCI](https://github.com/dmauser/opnazure/actions/workflows/bicepBuild.yml/badge.svg?branch=dev)](https://github.com/dmauser/opnazure/actions/workflows/bicepBuild.yml) |
+| Weekly Deployment Test (all scenarios, `master`) | [weeklyDeploymentTest.yml](./.github/workflows/weeklyDeploymentTest.yml) | [![weeklyDeploymentTestCI](https://github.com/dmauser/opnazure/actions/workflows/weeklyDeploymentTest.yml/badge.svg?branch=master)](https://github.com/dmauser/opnazure/actions/workflows/weeklyDeploymentTest.yml) |
 | Deployment Checker - Active Active | [deploymentChecker-active-active.yml](./.github/workflows/deploymentChecker-active-active.yml) | [![deploymentCheckeractiveactiveCI](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-active-active.yml/badge.svg?branch=master)](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-active-active.yml) |
 | Deployment Checker - two nics | [deploymentChecker-two-nics.yml](./.github/workflows/deploymentChecker-two-nics.yml) | [![deploymentCheckertwonicsCI](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-two-nics.yml/badge.svg?branch=master)](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-two-nics.yml) |
 | Deployment Checker - new vnet Active Active | [deploymentChecker-newvnet-active-active.yml](./.github/workflows/deploymentChecker-newvnet-active-active.yml) | [![deploymentCheckernewvnetactiveactiveCI](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-newvnet-active-active.yml/badge.svg?branch=master)](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-newvnet-active-active.yml) |
@@ -24,6 +25,7 @@ This template deploys an OPNsense firewall on Azure. It creates a FreeBSD 15.1 V
 - [Troubleshooting](#troubleshooting)
 - [Known limitations](#known-limitations)
 - [Testing changes from a branch](#testing-changes-from-a-branch)
+- [Automated tests](#automated-tests)
 - [Updates](#updates)
 
 ## Scenarios
@@ -40,7 +42,7 @@ Both scenarios:
 - Use a new VNet (default `10.0.0.0/16`, with `Untrusted-Subnet` `10.0.0.0/24` and `Trusted-Subnet` `10.0.1.0/24`) or your existing VNet and subnets.
 - Give each firewall an untrusted NIC (WAN) and a trusted NIC (LAN), both with IP forwarding.
 - Create an NSG named `<VM name>-NSG` on both NICs that allows all traffic. Filtering is done by OPNsense.
-- Can add a Windows 11 management VM in its own subnet, with a route table that sends `0.0.0.0/0` to the firewall.
+- Can add a Windows 11 management VM (`Standard_B4ms`) in its own subnet, with a route table that sends `0.0.0.0/0` to the firewall. It gets its own public IP, and its NSG allows RDP (TCP 3389) from any source: restrict the source to your own IP after deployment.
 
 In Active-Active, OPNsense is preconfigured to answer the load balancer health probes, and the external load balancer's public IP is added as a virtual IP so you can use floating-IP rules for port forwarding. The external load balancer has an example rule for TCP 3389 with floating IP enabled.
 
@@ -61,7 +63,7 @@ In Active-Active, OPNsense is preconfigured to answer the load balancer health p
   Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-release-amd64-gen2-zfs' -OfferType 'latest' | Set-AzMarketplaceTerms -Accept
   ```
 
-- **vCPU quota:** 2 vCPUs per firewall with the default `Standard_B2s` size (4 for Active-Active), plus 4 for the optional Windows VM.
+- **vCPU quota:** 2 vCPUs per firewall with the default `Standard_B2s` size (4 for Active-Active), plus 4 for the optional Windows VM (`Standard_B4ms`).
 
 ## Deploy
 
@@ -106,7 +108,10 @@ The most important parameters of [bicep/main.bicep](bicep/main.bicep):
 | `existingvirtualNetwork` | `new` | `new` or `existing` |
 | `virtualNetworkName`, `VNETAddress`, `UntrustedSubnetCIDR`, `TrustedSubnetCIDR` | `OPN-VNET`, `10.0.0.0/16`, `10.0.0.0/24`, `10.0.1.0/24` | New VNet settings |
 | `existingUntrustedSubnetName`, `existingTrustedSubnetName` | | Subnet names when using an existing VNet |
-| `DeployWindows`, `WinUsername`, `WinPassword` | `false` | Optional Windows 11 management VM |
+| `DeployWindows` | `false` | Deploy the optional Windows 11 management VM |
+| `WinUsername`, `WinPassword` | | Windows VM admin credentials (required when `DeployWindows` is `true`) |
+| `DeployWindowsSubnet` | `10.0.2.0/24` | Windows VM subnet prefix (new VNet) |
+| `existingWindowsSubnet` | | Windows VM subnet name (existing VNet) |
 | `OpnScriptURI` | `master` branch `scripts/` URL | Where the VM downloads the setup script and config files. Must end with `/` |
 | `WALinuxVersion` | `2.15.0.1` | Azure Linux Agent version installed on OPNsense |
 
@@ -168,6 +173,10 @@ az deployment group create -g opnsense-test -f bicep/main.bicep -p bicep/main.pa
 ```
 
 The *Deployment Checker* workflows do this automatically for the branch they run on.
+
+## Automated tests
+
+The *Weekly Deployment Test* workflow runs every Tuesday at 23:00 UTC on `master` (and on demand from the Actions tab). It deploys `ARM/main.json` for TwoNics and Active-Active with new and existing VNets, checks that every WebGUI accepts the deployment password and rejects `opnsense`, and deletes its resource groups. It needs the `AZURE_CREDENTIALS` secret with Contributor on the subscription.
 
 ## Updates
 

@@ -30,6 +30,7 @@ The template accepts the FreeBSD marketplace terms itself when `AcceptFreeBSDTer
 
 CI (`.github/workflows/`):
 - `bicepBuild.yml` – on push to `dev` touching `bicep/*`, compiles `bicep/*.bicep` into `ARM/`, copies parameters + `uiFormDefinition.json` into `ARM/`, and auto-commits ("Adding auto compiled bicep json"). **Never hand-edit `ARM/main.json`**; edit Bicep and let CI regenerate.
+- `weeklyDeploymentTest.yml` – lives on `master` only (scheduled workflows run from the default branch): every Tuesday 23:00 UTC, matrix TwoNics/Active-Active × new/existing VNet, deploys `ARM/main.json`, logs in to each WebGUI with a random `OpnSensePassword` (checks `opnsense` is rejected), always deletes the RGs (tag `purpose=opnazure-weekly-test`).
 - `deploymentChecker-*.yml` – manual (`workflow_dispatch`) end-to-end deploy → `curl -k https://<PIP>` → delete RG, one per scenario × new/existing VNet. Need the `AZURE_CREDENTIALS` secret.
 
 Branch flow: work on `dev`, PR into `master`.

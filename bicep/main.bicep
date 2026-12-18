@@ -68,7 +68,7 @@ param WinUsername string = ''
 @secure()
 param WinPassword string = ''
 
-@sys.description('Existing Windows Subnet Name. Only requried in case of deploying Windows in a exising subnet.')
+@sys.description('Existing Windows Subnet Name. Only required when deploying Windows in an existing subnet.')
 param existingWindowsSubnet string = ''
 
 @sys.description('In case of deploying Windows in a New VNet this will be the Windows VM Subnet Address Space')
