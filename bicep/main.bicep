@@ -74,6 +74,10 @@ param existingWindowsSubnet string = ''
 @sys.description('In case of deploying Windows in a New VNet this will be the Windows VM Subnet Address Space')
 param DeployWindowsSubnet string = '10.0.2.0/24'
 
+@sys.description('Source allowed to reach the OPNsense WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the optional Windows VM: a public IP or CIDR, for example 203.0.113.10/32. \'*\' (default) allows any source.')
+@minLength(1)
+param ManagementSourceIP string = '*'
+
 param Location string = resourceGroup().location
 
 @sys.description('Accept the FreeBSD marketplace image terms in this subscription as part of the deployment (same as az vm image terms accept). Requires permission to deploy at subscription scope; set to false if the terms are already accepted or you lack that permission.')
@@ -151,13 +155,64 @@ module freebsdTermsAccept 'modules/marketplace/terms-accept.bicep' = if (AcceptF
   }
 }
 
+// Management lockdown: when ManagementSourceIP is set, WebGUI/SSH on the firewall NICs only accept it from the internet.
+// The load balancer health probes (TCP 443, AzureLoadBalancer tag) stay allowed; all other traffic keeps In-Any.
+var restrictManagement = ManagementSourceIP != '*'
+var managementRules = restrictManagement ? [
+  {
+    name: 'Allow-Management'
+    properties: {
+      priority: 100
+      sourceAddressPrefix: ManagementSourceIP
+      protocol: 'Tcp'
+      destinationPortRanges: [
+        '22'
+        '443'
+      ]
+      access: 'Allow'
+      direction: 'Inbound'
+      sourcePortRange: '*'
+      destinationAddressPrefix: '*'
+    }
+  }
+  {
+    name: 'Allow-LB-Probes'
+    properties: {
+      priority: 105
+      sourceAddressPrefix: 'AzureLoadBalancer'
+      protocol: 'Tcp'
+      destinationPortRange: '443'
+      access: 'Allow'
+      direction: 'Inbound'
+      sourcePortRange: '*'
+      destinationAddressPrefix: '*'
+    }
+  }
+  {
+    name: 'Deny-Management-Internet'
+    properties: {
+      priority: 110
+      sourceAddressPrefix: 'Internet'
+      protocol: 'Tcp'
+      destinationPortRanges: [
+        '22'
+        '443'
+      ]
+      access: 'Deny'
+      direction: 'Inbound'
+      sourcePortRange: '*'
+      destinationAddressPrefix: '*'
+    }
+  }
+] : []
+
 // Create NSG
 module nsgopnsense 'modules/vnet/nsg.bicep' = {
   name: networkSecurityGroupName
   params: {
     Location: Location
     nsgName: networkSecurityGroupName
-    securityRules: [
+    securityRules: concat(managementRules, [
       {
         name: 'In-Any'
         properties: {
@@ -184,7 +239,7 @@ module nsgopnsense 'modules/vnet/nsg.bicep' = {
           destinationAddressPrefix: '*'
         }
       }
-    ]
+    ])
   }
 }
 
@@ -556,7 +611,7 @@ module nsgwinvm 'modules/vnet/nsg.bicep' = if (DeployWindows) {
         name: 'RDP'
         properties: {
           priority: 4096
-          sourceAddressPrefix: '*'
+          sourceAddressPrefix: ManagementSourceIP
           protocol: 'Tcp'
           destinationPortRange: '3389'
           access: 'Allow'
@@ -640,8 +695,8 @@ module winvm 'modules/VM/windows11-vm.bicep' = if (DeployWindows) {
   name: winvmName
   params: {
     Location: Location
-    nsgId: DeployWindows ? any(nsgwinvm).outputs.nsgID : ''
-    publicIPId: DeployWindows ? any(winvmpublicip).outputs.publicipId : ''
+    nsgId: nsgwinvm!.outputs.nsgID
+    publicIPId: winvmpublicip!.outputs.publicipId
     TempUsername: WinUsername
     TempPassword: WinPassword
     trustedSubnetId: windowsvmsubnet.id

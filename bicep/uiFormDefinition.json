@@ -151,6 +151,19 @@
               "visible": true
             },
             {
+              "name": "ManagementSourceIP",
+              "type": "Microsoft.Common.TextBox",
+              "label": "Management source IP",
+              "defaultValue": "*",
+              "toolTip": "Public IP or CIDR allowed to reach the OPNsense WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the Windows VM. Example: 203.0.113.10/32. '*' allows any source (not recommended).",
+              "constraints": {
+                "required": true,
+                "regex": "^(\\*|(\\d{1,3}\\.){3}\\d{1,3}(/\\d{1,2})?)$",
+                "validationMessage": "Enter an IPv4 address, an IPv4 CIDR (for example 203.0.113.10/32) or *."
+              },
+              "visible": true
+            },
+            {
               "name": "DeployWindows",
               "type": "Microsoft.Common.CheckBox",
               "label": "Deploy Windows Management VM in a Management Subnet.",
@@ -413,6 +426,7 @@
         "WALinuxVersion": "[steps('VirtualMachineConfig').WALinuxVersion]",
         "AcceptFreeBSDTerms": "[steps('OPNSenseScenario').AcceptFreeBSDTerms]",
         "OpnSensePassword": "[if(empty(steps('VirtualMachineConfig').OpnSensePassword),'opnsense',steps('VirtualMachineConfig').OpnSensePassword)]",
+        "ManagementSourceIP": "[steps('VirtualMachineConfig').ManagementSourceIP]",
         "DeployWindows": "[steps('VirtualMachineConfig').DeployWindows]",
         "WinUsername": "[steps('VirtualMachineConfig').WinUsername]",
         "WinPassword": "[steps('VirtualMachineConfig').WinPassword]",
