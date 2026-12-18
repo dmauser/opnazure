@@ -4,10 +4,11 @@
 |--------|--------|--------|
 | BicepBuild | [bicepBuild.yml](./.github/workflows/bicepBuild.yml) | [![bicepBuildCI](https://github.com/dmauser/opnazure/actions/workflows/bicepBuild.yml/badge.svg?branch=dev)](https://github.com/dmauser/opnazure/actions/workflows/bicepBuild.yml) |
 | Weekly Deployment Test (all scenarios, `master`) | [weeklyDeploymentTest.yml](./.github/workflows/weeklyDeploymentTest.yml) | [![weeklyDeploymentTestCI](https://github.com/dmauser/opnazure/actions/workflows/weeklyDeploymentTest.yml/badge.svg?branch=master)](https://github.com/dmauser/opnazure/actions/workflows/weeklyDeploymentTest.yml) |
-| Deployment Checker - Active Active | [deploymentChecker-active-active.yml](./.github/workflows/deploymentChecker-active-active.yml) | [![deploymentCheckeractiveactiveCI](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-active-active.yml/badge.svg?branch=master)](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-active-active.yml) |
-| Deployment Checker - two nics | [deploymentChecker-two-nics.yml](./.github/workflows/deploymentChecker-two-nics.yml) | [![deploymentCheckertwonicsCI](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-two-nics.yml/badge.svg?branch=master)](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-two-nics.yml) |
-| Deployment Checker - new vnet Active Active | [deploymentChecker-newvnet-active-active.yml](./.github/workflows/deploymentChecker-newvnet-active-active.yml) | [![deploymentCheckernewvnetactiveactiveCI](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-newvnet-active-active.yml/badge.svg?branch=master)](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-newvnet-active-active.yml) |
-| Deployment Checker - new vnet two nics | [deploymentChecker-newvnet-two-nics.yml](./.github/workflows/deploymentChecker-newvnet-two-nics.yml) | [![deploymentCheckernewvnettwonicsCI](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-newvnet-two-nics.yml/badge.svg?branch=master)](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-newvnet-two-nics.yml) |
+| Release Check (monthly, `master`) | [releaseCheck.yml](./.github/workflows/releaseCheck.yml) | [![releaseCheckCI](https://github.com/dmauser/opnazure/actions/workflows/releaseCheck.yml/badge.svg?branch=master)](https://github.com/dmauser/opnazure/actions/workflows/releaseCheck.yml) |
+| Deployment Checker - Active Active (`dev`) | [deploymentChecker-active-active.yml](./.github/workflows/deploymentChecker-active-active.yml) | [![deploymentCheckeractiveactiveCI](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-active-active.yml/badge.svg?branch=dev)](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-active-active.yml) |
+| Deployment Checker - two nics (`dev`) | [deploymentChecker-two-nics.yml](./.github/workflows/deploymentChecker-two-nics.yml) | [![deploymentCheckertwonicsCI](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-two-nics.yml/badge.svg?branch=dev)](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-two-nics.yml) |
+| Deployment Checker - new vnet Active Active (`dev`) | [deploymentChecker-newvnet-active-active.yml](./.github/workflows/deploymentChecker-newvnet-active-active.yml) | [![deploymentCheckernewvnetactiveactiveCI](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-newvnet-active-active.yml/badge.svg?branch=dev)](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-newvnet-active-active.yml) |
+| Deployment Checker - new vnet two nics (`dev`) | [deploymentChecker-newvnet-two-nics.yml](./.github/workflows/deploymentChecker-newvnet-two-nics.yml) | [![deploymentCheckernewvnettwonicsCI](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-newvnet-two-nics.yml/badge.svg?branch=dev)](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-newvnet-two-nics.yml) |
 
 **Deployment Wizard**
 
@@ -49,6 +50,9 @@ In Active-Active, OPNsense is preconfigured to answer the load balancer health p
 | Two NICs | Active-Active |
 |--------|--------|
 |![TwoNics design](./images/two-nics.png)|![Active-Active design](./images/active-active.png)|
+| [Open in draw.io](https://app.diagrams.net/#Uhttps%3A%2F%2Fraw.githubusercontent.com%2Fdmauser%2Fopnazure%2Fmaster%2Fimages%2Ftwo-nics.drawio) · [source](./images/two-nics.drawio) | [Open in draw.io](https://app.diagrams.net/#Uhttps%3A%2F%2Fraw.githubusercontent.com%2Fdmauser%2Fopnazure%2Fmaster%2Fimages%2Factive-active.drawio) · [source](./images/active-active.drawio) |
+
+The diagrams are draw.io files with the Azure icon set and the OPNsense logo; *Open in draw.io* opens the editable diagram in the browser.
 
 ## Prerequisites
 
