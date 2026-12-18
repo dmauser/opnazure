@@ -73,11 +73,18 @@ Debugging a failed deployment: `az vm boot-diagnostics get-boot-log -g <rg> -n <
 
 Changes to firewall rules, interfaces, or HA settings usually need to be made consistently in all three XML files.
 
+`LAN_GW` is defined in the `<OPNsense><Gateways>` model (not the legacy `<gateways>` section) with the fixed UUID `5b142ae1-9ba0-4bfb-965b-297850755fa0`, which the base64 `<dashboard>` Gateways widget references. A legacy entry is migrated with a random UUID and the widget then only shows `WAN_DHCP`.
+
 ### Azure-specific OPNsense quirks (in configureopnsense.sh)
 - Static ARP entry for `168.63.129.16` and a boot hook deleting its host route – required for LB health probes and waagent/platform reachability.
 - `actions_waagent.conf` registers waagent with OPNsense `configctl`.
 - One-time boot hook renews the WebGUI self-signed cert.
 - Default login after deploy: `root` / `opnsense` unless `OpnSensePassword` is set.
+
+### Management lockdown
+`ManagementSourceIP` (default `*` = no change) adds NSG rules on the firewall NICs: allow TCP 22/443 from it (100), allow `AzureLoadBalancer` on 443 for the probes (105), deny TCP 22/443 from `Internet` (110); the Windows VM NSG allows RDP only from it.
+
+Bicep: reference a conditional module's outputs with `module!.outputs.x`, never `any(module).outputs.x`, which compiles without `.value` (this broke `DeployWindows=true`).
 
 ### Portal wizard
 `bicep/uiFormDefinition.json` has separate VNet selector controls for each scenario × Windows combination (`vnetActiveActiveWindows`, `vnetTwoNicsnoWindows`, …); the `outputs` section maps them back to template parameters with nested `if()` expressions. New template parameters must be added to the wizard's `outputs` to be settable from the portal.
