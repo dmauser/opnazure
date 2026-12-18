@@ -34,7 +34,7 @@ CI (`.github/workflows/`):
 - `deploymentChecker-*.yml` – manual (`workflow_dispatch`) end-to-end deploy → `curl -k https://<PIP>` → delete RG, one per scenario × new/existing VNet. Need the OIDC secrets below.
 
 - `releaseCheck.yml` – lives on `master` only: monthly, compares `dev`'s `OpnVersion`/`freebsdImage` with the latest OPNsense release tags and Azure FreeBSD offers, opens a `release-check` issue per new release.
-- Azure login in all workflows is GitHub OIDC (`azure/login@v2`, `id-token: write`) with secrets `AZURE_CLIENT_ID` / `AZURE_TENANT_ID` / `AZURE_SUBSCRIPTION_ID`: Entra app `opnazure-github-ci`, Contributor on the test subscription, federated credentials for `master`, `dev` and `pull_request` (other branches can't log in). The old `AZURE_CREDENTIALS` secret is blocked by Conditional Access.
+- Azure login in all workflows is GitHub OIDC (`azure/login@v2`, `id-token: write`) with secrets `AZURE_CLIENT_ID` / `AZURE_TENANT_ID` / `AZURE_SUBSCRIPTION_ID`: Entra app `opnazure-github-ci`, Contributor on the test subscription, federated credentials for `master`, `dev` and `pull_request` (other branches can't log in). (The old `AZURE_CREDENTIALS` service principal secret was removed: its tenant's Conditional Access blocks GitHub runners.)
 
 Branch flow: work on `dev`, PR into `master`.
 
