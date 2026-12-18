@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "5653310613374000109"
+      "templateHash": "11772110055265038484"
     }
   },
   "parameters": {
@@ -165,6 +165,14 @@
         "description": "In case of deploying Windows in a New VNet this will be the Windows VM Subnet Address Space"
       }
     },
+    "ManagementSourceIP": {
+      "type": "string",
+      "defaultValue": "*",
+      "minLength": 1,
+      "metadata": {
+        "description": "Source allowed to reach the OPNsense WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the optional Windows VM: a public IP or CIDR, for example 203.0.113.10/32. '*' (default) allows any source."
+      }
+    },
     "Location": {
       "type": "string",
       "defaultValue": "[resourceGroup().location]"
@@ -216,7 +224,9 @@
     "winvmroutetablename": "winvmroutetable",
     "winvmName": "VM-Win11Client",
     "winvmnetworkSecurityGroupName": "[format('{0}-NSG', variables('winvmName'))]",
-    "winvmpublicipName": "[format('{0}-PublicIP', variables('winvmName'))]"
+    "winvmpublicipName": "[format('{0}-PublicIP', variables('winvmName'))]",
+    "restrictManagement": "[not(equals(parameters('ManagementSourceIP'), '*'))]",
+    "managementRules": "[if(variables('restrictManagement'), createArray(createObject('name', 'Allow-Management', 'properties', createObject('priority', 100, 'sourceAddressPrefix', parameters('ManagementSourceIP'), 'protocol', 'Tcp', 'destinationPortRanges', createArray('22', '443'), 'access', 'Allow', 'direction', 'Inbound', 'sourcePortRange', '*', 'destinationAddressPrefix', '*')), createObject('name', 'Allow-LB-Probes', 'properties', createObject('priority', 105, 'sourceAddressPrefix', 'AzureLoadBalancer', 'protocol', 'Tcp', 'destinationPortRange', '443', 'access', 'Allow', 'direction', 'Inbound', 'sourcePortRange', '*', 'destinationAddressPrefix', '*')), createObject('name', 'Deny-Management-Internet', 'properties', createObject('priority', 110, 'sourceAddressPrefix', 'Internet', 'protocol', 'Tcp', 'destinationPortRanges', createArray('22', '443'), 'access', 'Deny', 'direction', 'Inbound', 'sourcePortRange', '*', 'destinationAddressPrefix', '*'))), createArray())]"
   },
   "resources": [
     {
@@ -355,34 +365,7 @@
             "value": "[variables('networkSecurityGroupName')]"
           },
           "securityRules": {
-            "value": [
-              {
-                "name": "In-Any",
-                "properties": {
-                  "priority": 4096,
-                  "sourceAddressPrefix": "*",
-                  "protocol": "*",
-                  "destinationPortRange": "*",
-                  "access": "Allow",
-                  "direction": "Inbound",
-                  "sourcePortRange": "*",
-                  "destinationAddressPrefix": "*"
-                }
-              },
-              {
-                "name": "Out-Any",
-                "properties": {
-                  "priority": 4096,
-                  "sourceAddressPrefix": "*",
-                  "protocol": "*",
-                  "destinationPortRange": "*",
-                  "access": "Allow",
-                  "direction": "Outbound",
-                  "sourcePortRange": "*",
-                  "destinationAddressPrefix": "*"
-                }
-              }
-            ]
+            "value": "[concat(variables('managementRules'), createArray(createObject('name', 'In-Any', 'properties', createObject('priority', 4096, 'sourceAddressPrefix', '*', 'protocol', '*', 'destinationPortRange', '*', 'access', 'Allow', 'direction', 'Inbound', 'sourcePortRange', '*', 'destinationAddressPrefix', '*')), createObject('name', 'Out-Any', 'properties', createObject('priority', 4096, 'sourceAddressPrefix', '*', 'protocol', '*', 'destinationPortRange', '*', 'access', 'Allow', 'direction', 'Outbound', 'sourcePortRange', '*', 'destinationAddressPrefix', '*'))))]"
           }
         },
         "template": {
@@ -2413,7 +2396,7 @@
                 "name": "RDP",
                 "properties": {
                   "priority": 4096,
-                  "sourceAddressPrefix": "*",
+                  "sourceAddressPrefix": "[parameters('ManagementSourceIP')]",
                   "protocol": "Tcp",
                   "destinationPortRange": "3389",
                   "access": "Allow",
@@ -2703,8 +2686,12 @@
           "Location": {
             "value": "[parameters('Location')]"
           },
-          "nsgId": "[if(parameters('DeployWindows'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', variables('winvmnetworkSecurityGroupName')), '2025-04-01').outputs.nsgID), createObject('value', ''))]",
-          "publicIPId": "[if(parameters('DeployWindows'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', variables('winvmpublicipName')), '2025-04-01').outputs.publicipId), createObject('value', ''))]",
+          "nsgId": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', variables('winvmnetworkSecurityGroupName')), '2025-04-01').outputs.nsgID.value]"
+          },
+          "publicIPId": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', variables('winvmpublicipName')), '2025-04-01').outputs.publicipId.value]"
+          },
           "TempUsername": {
             "value": "[parameters('WinUsername')]"
           },
