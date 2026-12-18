@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "8897469001207316130"
+      "templateHash": "8936324780291817523"
     }
   },
   "parameters": {
@@ -169,6 +169,13 @@
       "type": "string",
       "defaultValue": "[resourceGroup().location]"
     },
+    "AcceptFreeBSDTerms": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Accept the FreeBSD marketplace image terms in this subscription as part of the deployment (same as az vm image terms accept). Requires permission to deploy at subscription scope; set to false if the terms are already accepted or you lack that permission."
+      }
+    },
     "TempPassword": {
       "type": "securestring",
       "defaultValue": "[newGuid()]",
@@ -178,6 +185,11 @@
     }
   },
   "variables": {
+    "freebsdImage": {
+      "publisher": "thefreebsdfoundation",
+      "offer": "freebsd-14_3",
+      "sku": "14_3-release-amd64-gen2-zfs"
+    },
     "TempUsername": "azureuser",
     "OpnSensePasswordB64": "[base64(parameters('OpnSensePassword'))]",
     "untrustedSubnetName": "Untrusted-Subnet",
@@ -207,6 +219,125 @@
     "winvmpublicipName": "[format('{0}-PublicIP', variables('winvmName'))]"
   },
   "resources": [
+    {
+      "condition": "[parameters('AcceptFreeBSDTerms')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('freebsd-terms-read-{0}', uniqueString(resourceGroup().id))]",
+      "subscriptionId": "[subscription().subscriptionId]",
+      "location": "[resourceGroup().location]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "publisher": {
+            "value": "[variables('freebsdImage').publisher]"
+          },
+          "product": {
+            "value": "[variables('freebsdImage').offer]"
+          },
+          "plan": {
+            "value": "[variables('freebsdImage').sku]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "17857287271775117079"
+            }
+          },
+          "parameters": {
+            "publisher": {
+              "type": "string"
+            },
+            "product": {
+              "type": "string"
+            },
+            "plan": {
+              "type": "string"
+            }
+          },
+          "resources": [],
+          "outputs": {
+            "properties": {
+              "type": "object",
+              "value": "[reference(subscriptionResourceId('Microsoft.MarketplaceOrdering/offerTypes/publishers/offers/plans/agreements', split(format('virtualmachine/{0}/{1}/{2}/current', parameters('publisher'), parameters('product'), parameters('plan')), '/')[0], split(format('virtualmachine/{0}/{1}/{2}/current', parameters('publisher'), parameters('product'), parameters('plan')), '/')[1], split(format('virtualmachine/{0}/{1}/{2}/current', parameters('publisher'), parameters('product'), parameters('plan')), '/')[2], split(format('virtualmachine/{0}/{1}/{2}/current', parameters('publisher'), parameters('product'), parameters('plan')), '/')[3], split(format('virtualmachine/{0}/{1}/{2}/current', parameters('publisher'), parameters('product'), parameters('plan')), '/')[4]), '2021-01-01')]"
+            }
+          }
+        }
+      }
+    },
+    {
+      "condition": "[parameters('AcceptFreeBSDTerms')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('freebsd-terms-accept-{0}', uniqueString(resourceGroup().id))]",
+      "subscriptionId": "[subscription().subscriptionId]",
+      "location": "[resourceGroup().location]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "publisher": {
+            "value": "[variables('freebsdImage').publisher]"
+          },
+          "product": {
+            "value": "[variables('freebsdImage').offer]"
+          },
+          "plan": {
+            "value": "[variables('freebsdImage').sku]"
+          },
+          "current": "[if(parameters('AcceptFreeBSDTerms'), createObject('value', reference(subscriptionResourceId('Microsoft.Resources/deployments', format('freebsd-terms-read-{0}', uniqueString(resourceGroup().id))), '2025-04-01').outputs.properties.value), createObject('value', createObject()))]"
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "10031953249216957679"
+            }
+          },
+          "parameters": {
+            "publisher": {
+              "type": "string"
+            },
+            "product": {
+              "type": "string"
+            },
+            "plan": {
+              "type": "string"
+            },
+            "current": {
+              "type": "object",
+              "metadata": {
+                "description": "Current agreement properties, from terms-read.bicep"
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.MarketplaceOrdering/offerTypes/publishers/offers/plans/agreements",
+              "apiVersion": "2021-01-01",
+              "name": "[format('virtualmachine/{0}/{1}/{2}/current', parameters('publisher'), parameters('product'), parameters('plan'))]",
+              "properties": "[union(parameters('current'), createObject('accepted', true()))]"
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "[subscriptionResourceId('Microsoft.Resources/deployments', format('freebsd-terms-read-{0}', uniqueString(resourceGroup().id)))]"
+      ]
+    },
     {
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
@@ -865,6 +996,9 @@
           "multiNicSupport": {
             "value": true
           },
+          "freebsdImage": {
+            "value": "[variables('freebsdImage')]"
+          },
           "trustedSubnetId": {
             "value": "[resourceId('Microsoft.Network/virtualNetworks/subnets', split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName'))), '/')[0], split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName'))), '/')[1])]"
           },
@@ -891,7 +1025,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "13091477704761969773"
+              "templateHash": "16019532050616284119"
             }
           },
           "parameters": {
@@ -947,6 +1081,12 @@
             "multiNicSupport": {
               "type": "bool"
             },
+            "freebsdImage": {
+              "type": "object",
+              "metadata": {
+                "description": "FreeBSD marketplace image: publisher, offer, sku"
+              }
+            },
             "Location": {
               "type": "string",
               "defaultValue": "[resourceGroup().location]"
@@ -981,9 +1121,9 @@
                     "createOption": "FromImage"
                   },
                   "imageReference": {
-                    "publisher": "thefreebsdfoundation",
-                    "offer": "freebsd-14_3",
-                    "sku": "14_3-release-amd64-gen2-zfs",
+                    "publisher": "[parameters('freebsdImage').publisher]",
+                    "offer": "[parameters('freebsdImage').offer]",
+                    "sku": "[parameters('freebsdImage').sku]",
                     "version": "latest"
                   }
                 },
@@ -992,9 +1132,9 @@
                 }
               },
               "plan": {
-                "name": "14_3-release-amd64-gen2-zfs",
-                "publisher": "thefreebsdfoundation",
-                "product": "freebsd-14_3"
+                "name": "[parameters('freebsdImage').sku]",
+                "publisher": "[parameters('freebsdImage').publisher]",
+                "product": "[parameters('freebsdImage').offer]"
               },
               "dependsOn": [
                 "[resourceId('Microsoft.Resources/deployments', variables('trustedNicName'))]",
@@ -1290,6 +1430,7 @@
       },
       "dependsOn": [
         "[resourceId('Microsoft.Resources/deployments', variables('externalLoadBalanceName'))]",
+        "[subscriptionResourceId('Microsoft.Resources/deployments', format('freebsd-terms-accept-{0}', uniqueString(resourceGroup().id)))]",
         "[resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('networkSecurityGroupName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName'))]",
@@ -1338,6 +1479,9 @@
           "multiNicSupport": {
             "value": true
           },
+          "freebsdImage": {
+            "value": "[variables('freebsdImage')]"
+          },
           "trustedSubnetId": {
             "value": "[resourceId('Microsoft.Network/virtualNetworks/subnets', split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName'))), '/')[0], split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName'))), '/')[1])]"
           },
@@ -1364,7 +1508,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "13091477704761969773"
+              "templateHash": "16019532050616284119"
             }
           },
           "parameters": {
@@ -1420,6 +1564,12 @@
             "multiNicSupport": {
               "type": "bool"
             },
+            "freebsdImage": {
+              "type": "object",
+              "metadata": {
+                "description": "FreeBSD marketplace image: publisher, offer, sku"
+              }
+            },
             "Location": {
               "type": "string",
               "defaultValue": "[resourceGroup().location]"
@@ -1454,9 +1604,9 @@
                     "createOption": "FromImage"
                   },
                   "imageReference": {
-                    "publisher": "thefreebsdfoundation",
-                    "offer": "freebsd-14_3",
-                    "sku": "14_3-release-amd64-gen2-zfs",
+                    "publisher": "[parameters('freebsdImage').publisher]",
+                    "offer": "[parameters('freebsdImage').offer]",
+                    "sku": "[parameters('freebsdImage').sku]",
                     "version": "latest"
                   }
                 },
@@ -1465,9 +1615,9 @@
                 }
               },
               "plan": {
-                "name": "14_3-release-amd64-gen2-zfs",
-                "publisher": "thefreebsdfoundation",
-                "product": "freebsd-14_3"
+                "name": "[parameters('freebsdImage').sku]",
+                "publisher": "[parameters('freebsdImage').publisher]",
+                "product": "[parameters('freebsdImage').offer]"
               },
               "dependsOn": [
                 "[resourceId('Microsoft.Resources/deployments', variables('trustedNicName'))]",
@@ -1763,6 +1913,7 @@
       },
       "dependsOn": [
         "[resourceId('Microsoft.Resources/deployments', variables('externalLoadBalanceName'))]",
+        "[subscriptionResourceId('Microsoft.Resources/deployments', format('freebsd-terms-accept-{0}', uniqueString(resourceGroup().id)))]",
         "[resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('networkSecurityGroupName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('VMOPNsenseSecondaryName'))]",
@@ -1812,6 +1963,9 @@
           "multiNicSupport": {
             "value": true
           },
+          "freebsdImage": {
+            "value": "[variables('freebsdImage')]"
+          },
           "trustedSubnetId": {
             "value": "[resourceId('Microsoft.Network/virtualNetworks/subnets', split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName'))), '/')[0], split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName'))), '/')[1])]"
           },
@@ -1838,7 +1992,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "13091477704761969773"
+              "templateHash": "16019532050616284119"
             }
           },
           "parameters": {
@@ -1894,6 +2048,12 @@
             "multiNicSupport": {
               "type": "bool"
             },
+            "freebsdImage": {
+              "type": "object",
+              "metadata": {
+                "description": "FreeBSD marketplace image: publisher, offer, sku"
+              }
+            },
             "Location": {
               "type": "string",
               "defaultValue": "[resourceGroup().location]"
@@ -1928,9 +2088,9 @@
                     "createOption": "FromImage"
                   },
                   "imageReference": {
-                    "publisher": "thefreebsdfoundation",
-                    "offer": "freebsd-14_3",
-                    "sku": "14_3-release-amd64-gen2-zfs",
+                    "publisher": "[parameters('freebsdImage').publisher]",
+                    "offer": "[parameters('freebsdImage').offer]",
+                    "sku": "[parameters('freebsdImage').sku]",
                     "version": "latest"
                   }
                 },
@@ -1939,9 +2099,9 @@
                 }
               },
               "plan": {
-                "name": "14_3-release-amd64-gen2-zfs",
-                "publisher": "thefreebsdfoundation",
-                "product": "freebsd-14_3"
+                "name": "[parameters('freebsdImage').sku]",
+                "publisher": "[parameters('freebsdImage').publisher]",
+                "product": "[parameters('freebsdImage').offer]"
               },
               "dependsOn": [
                 "[resourceId('Microsoft.Resources/deployments', variables('trustedNicName'))]",
@@ -2236,6 +2396,7 @@
         }
       },
       "dependsOn": [
+        "[subscriptionResourceId('Microsoft.Resources/deployments', format('freebsd-terms-accept-{0}', uniqueString(resourceGroup().id)))]",
         "[resourceId('Microsoft.Resources/deployments', variables('networkSecurityGroupName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName'))]",
         "[resourceId('Microsoft.Resources/deployments', parameters('virtualNetworkName'))]"
