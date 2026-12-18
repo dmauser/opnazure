@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "12473204628488306464"
+      "templateHash": "5653310613374000109"
     }
   },
   "parameters": {
@@ -155,7 +155,7 @@
       "type": "string",
       "defaultValue": "",
       "metadata": {
-        "description": "Existing Windows Subnet Name. Only requried in case of deploying Windows in a exising subnet."
+        "description": "Existing Windows Subnet Name. Only required when deploying Windows in an existing subnet."
       }
     },
     "DeployWindowsSubnet": {
