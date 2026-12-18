@@ -5,7 +5,8 @@ name: OPNsense / FreeBSD Release Check
 # It changes no code: onboarding follows .claude/skills/new-opnsense-release on dev.
 #
 # Prerequisites
-# - AZURE_CREDENTIALS secret (any role that can list marketplace images, e.g. Reader).
+# - AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID secrets: an Entra app with a
+#   GitHub federated credential (OIDC) and any role that can list marketplace images.
 #
 # GitHub runs scheduled workflows only from the default branch (master).
 
@@ -17,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
   issues: write
 
 env:
@@ -37,7 +39,9 @@ jobs:
       - name: Azure login
         uses: azure/login@v2
         with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Read current versions
         run: |
