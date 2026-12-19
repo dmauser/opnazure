@@ -1,15 +1,18 @@
 name: Weekly Deployment Test
-# Deploys every scenario (TwoNics / Active-Active x new / existing VNet) from the
+# Deploys every scenario (TwoNics / Active-Active / GatewayLoadBalancer x new /
+# existing VNet) from the
 # published template (ARM/main.json, the one the "Deploy to Azure" button uses),
 # checks that the OPNsense WebGUI answers and accepts the deployment password,
-# and always deletes the test resource groups.
+# checks the Gateway Load Balancer (GatewayLoadBalancer), and always deletes the
+# test resource groups.
 #
 # Prerequisites
 # - AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID secrets: an Entra app
 #   with a GitHub federated credential (OIDC, no stored password) for
 #   repo:dmauser/opnazure:ref:refs/heads/master. It needs Contributor on the
 #   subscription: the template accepts the FreeBSD image terms at subscription scope.
-# - vCPU quota for 12 B-series vCPUs in the test region (the 4 jobs run in parallel).
+# - vCPU quota for 16 B-series vCPUs in the test region: 6 jobs, at most 4 at a
+#   time (max-parallel), 2 vCPUs per firewall.
 #
 # GitHub runs scheduled workflows only from the default branch (master).
 #
@@ -50,8 +53,9 @@ jobs:
     timeout-minutes: 75
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
-        scenario: [TwoNics, Active-Active]
+        scenario: [TwoNics, Active-Active, GatewayLoadBalancer]
         vnet: [new, existing]
     env:
       RG: opnazure-weekly-${{ github.run_id }}-${{ matrix.scenario }}-${{ matrix.vnet }}
@@ -137,7 +141,7 @@ jobs:
       - name: Check WebGUI login
         run: |
           PIP=$(az network public-ip show -g "$RG" -n "$VM_NAME-PublicIP" --query ipAddress -o tsv)
-          if [ "${{ matrix.scenario }}" = "Active-Active" ]; then
+          if [ "${{ matrix.scenario }}" != "TwoNics" ]; then
             URLS="https://$PIP:50443 https://$PIP:50444"
           else
             URLS="https://$PIP"
@@ -186,6 +190,23 @@ jobs:
             fi
           done
           exit $rc
+
+      - name: Check Gateway Load Balancer
+        if: matrix.scenario == 'GatewayLoadBalancer'
+        run: |
+          # Gateway SKU, frontend at the 4th address of the trusted subnet (10.0.1.4),
+          # both VXLAN tunnel interfaces and the two firewalls in the backend pool.
+          az network lb show -g "$RG" -n Gateway-LoadBalance \
+            --query "{sku:sku.name, frontendIP:frontendIPConfigurations[0].privateIPAddress, tunnels:backendAddressPools[0].tunnelInterfaces[].join(':', [type, to_string(identifier), to_string(port)]), backends:length(backendAddressPools[0].backendIPConfigurations)}" \
+            -o json | tee glb.json
+          python3 - <<'PY'
+          import json, sys
+          g = json.load(open('glb.json'))
+          ok = (g['sku'] == 'Gateway' and g['frontendIP'] == '10.0.1.4' and g['backends'] == 2
+                and sorted(g['tunnels']) == ['External:801:10801', 'Internal:800:10800'])
+          print('✅ Gateway Load Balancer as expected' if ok else '::error::Gateway Load Balancer not as expected')
+          sys.exit(0 if ok else 1)
+          PY
 
       - name: Delete resource group
         if: always()
