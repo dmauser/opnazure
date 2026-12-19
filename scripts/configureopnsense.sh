@@ -21,12 +21,16 @@
 # $1 = OPNScriptURI      Base URI for fetching config/scripts
 # $2 = OpnVersion        OPNsense version to install
 # $3 = WALinuxVersion    WALinuxAgent version to install
-# $4 = Role              VM role: Primary | Secondary | TwoNics
+# $4 = Role              VM role: Primary | Secondary | TwoNics | GLB-Primary | GLB-Secondary
 # $5 = TrustedGateway    Trusted subnet gateway IP (first host, computed in Bicep with cidrHost)
 # $6 = WindowsVMSubnet   Windows Management VM subnet prefix (for routing)
 # $7 = ELBVip            External Load Balancer VIP (Primary only)
 # $8 = SecondaryIP       Private IP of Secondary OPNsense server (Primary only)
 # $9 = PasswordB64       Base64-encoded OPNsense admin password (optional, default: opnsense)
+# $10 = LocalIP          GLB roles only: this NVA's trusted NIC IP = local VXLAN endpoint
+# $11 = GLBIP            GLB roles only: Gateway Load Balancer frontend IP = VXLAN remote endpoint
+# For GLB-Primary, $8 is the GLB-Secondary's trusted IP (HA sync peer). New
+# arguments are only ever appended, so older templates keep working.
 
 OPN_SCRIPT_URI="$1"
 OPN_VERSION="$2"
@@ -37,6 +41,8 @@ WINDOWS_VM_SUBNET="${6:-}"
 ELB_VIP="${7:-}"
 SECONDARY_IP="${8:-}"
 OPN_PASSWORD_B64="${9:-}"
+LOCAL_IP="${10:-}"
+GLB_IP="${11:-}"
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 log() {
@@ -98,8 +104,13 @@ echo "$TRUSTED_GW" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || die "Invalid tr
 
 case "$ROLE" in
     Primary|Secondary|TwoNics) ;;
+    GLB-Primary|GLB-Secondary)
+        for _ip in "$LOCAL_IP" "$GLB_IP"; do
+            echo "$_ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || die "${ROLE} requires LocalIP and GLBIP (got '${_ip}')."
+        done
+        ;;
     *)
-        echo "ERROR: Invalid role '${ROLE}'. Must be Primary, Secondary, or TwoNics."
+        echo "ERROR: Invalid role '${ROLE}'. Must be Primary, Secondary, TwoNics, GLB-Primary or GLB-Secondary."
         exit 1
         ;;
 esac
@@ -212,7 +223,7 @@ fi
 
 # Fail if any placeholder was left unreplaced in a config template
 check_placeholders() {
-    if grep -qE 'yyy\.yyy|zzz\.zzz|www\.www|xxx\.xxx' "$1"; then
+    if grep -qE 'yyy\.yyy|zzz\.zzz|www\.www|xxx\.xxx|lll\.lll|rrr\.rrr' "$1"; then
         die "Unreplaced placeholder left in $1."
     fi
 }
@@ -251,6 +262,34 @@ elif [ "$ROLE" = "TwoNics" ]; then
     replace_password_hash config.xml "$OPN_HASH"
     check_placeholders config.xml
     cp config.xml /usr/local/etc/config.xml || die "Failed to install config.xml"
+
+elif [ "$ROLE" = "GLB-Primary" ] || [ "$ROLE" = "GLB-Secondary" ]; then
+    # Gateway Load Balancer NVA. Placeholders: yyy = trusted gateway (LAN_GW),
+    # lll = local VXLAN endpoint, rrr = GLB frontend (VXLAN remote),
+    # xxx = HA sync peer (GLB-Primary only).
+    if [ "$ROLE" = "GLB-Primary" ]; then
+        echo "$SECONDARY_IP" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || die "GLB-Primary requires SecondaryIP."
+        GLB_XML=glb-config-active-active-primary.xml
+        GLB_HOST=OPNsense-Primary
+    else
+        GLB_XML=glb-config-active-active-secondary.xml
+        GLB_HOST=OPNsense-Secondary
+    fi
+    log "GLB: local ${LOCAL_IP}, GLB frontend ${GLB_IP}, gateway ${TRUSTED_GW}, peer ${SECONDARY_IP:-none}"
+    fetch_or_die "${OPN_SCRIPT_URI}${GLB_XML}"
+    sed -i "" \
+        -e "s/yyy\.yyy\.yyy\.yyy/${TRUSTED_GW}/g" \
+        -e "s/lll\.lll\.lll\.lll/${LOCAL_IP}/g" \
+        -e "s/rrr\.rrr\.rrr\.rrr/${GLB_IP}/g" \
+        -e "s/<hostname>OPNsense<\/hostname>/<hostname>${GLB_HOST}<\/hostname>/" \
+        "$GLB_XML"
+    replace_password_hash "$GLB_XML" "$OPN_HASH"
+    if [ "$ROLE" = "GLB-Primary" ]; then
+        sed -i "" "s/xxx\.xxx\.xxx\.xxx/${SECONDARY_IP}/g" "$GLB_XML"
+        replace_ha_sync_password "$GLB_XML" "$OPN_PASSWORD"
+    fi
+    check_placeholders "$GLB_XML"
+    cp "$GLB_XML" /usr/local/etc/config.xml || die "Failed to install config.xml"
 fi
 
 # ── OPNsense Bootstrap ────────────────────────────────────────────────────────
@@ -335,6 +374,42 @@ log "Configuring static ARP entry for Azure Internal VIP (168.63.129.16)..."
 
 service static_arp start
 echo 'service static_arp start' >> /usr/local/etc/rc.syshook.d/start/20-freebsd
+
+# ── Gateway Load Balancer VXLAN data path (GLB roles only) ──────────────────
+#   GLB --VXLAN VNI 800 / UDP 10800 (internal tunnel)--> vxlan0 (glbint) --+
+#   GLB --VXLAN VNI 801 / UDP 10801 (external tunnel)--> vxlan1 (glbext) --+-- bridge0
+# Both tunnels: local = LocalIP on hn1 (trusted NIC), remote = GLB frontend IP.
+# OPNsense builds vxlan0/vxlan1 and bridge0 from config.xml; pf filters on the
+# bridge members, so rules on glbint/glbext decide what passes (default deny).
+# The VXLAN outer packet of a 1500-byte inner frame is 1550 bytes, so both NICs
+# run at MTU 4000 and the vxlan/bridge interfaces at 1500. This hook sets the
+# NIC MTU and re-asserts the tunnels at every boot, in case the vxlans were
+# skipped because hn1 had no address yet when OPNsense configured them.
+if [ "$ROLE" = "GLB-Primary" ] || [ "$ROLE" = "GLB-Secondary" ]; then
+    log "Installing the GLB VXLAN boot hook..."
+    cat > /usr/local/etc/rc.syshook.d/start/25-glb-vxlan <<EOL
+#!/bin/sh
+# NIC MTU 4000 on hn0 (untrusted) and hn1 (trusted). GLB VXLAN data path: vxlan0 (VNI 800/10800) + vxlan1 (VNI 801/10801)
+# from ${LOCAL_IP} to GLB ${GLB_IP}, both bridged in bridge0 at MTU 1500.
+ifconfig hn0 mtu 4000
+ifconfig hn1 mtu 4000
+for t in "0 800 10800" "1 801 10801"; do
+    set -- \$t
+    ifconfig vxlan\$1 >/dev/null 2>&1 || ifconfig vxlan create name vxlan\$1
+    if ! ifconfig vxlan\$1 | grep -q "vxlan vni \$2 local ${LOCAL_IP}:\$3 remote ${GLB_IP}:\$3"; then
+        ifconfig vxlan\$1 down
+        ifconfig vxlan\$1 vxlanid \$2 vxlanlocal ${LOCAL_IP} vxlanremote ${GLB_IP} vxlanlocalport \$3 vxlanremoteport \$3
+    fi
+    ifconfig vxlan\$1 mtu 1500 up
+done
+ifconfig bridge0 >/dev/null 2>&1 || ifconfig bridge create name bridge0
+for m in vxlan0 vxlan1; do
+    ifconfig bridge0 | grep -q "member: \$m " || ifconfig bridge0 addm \$m
+done
+ifconfig bridge0 up
+EOL
+    chmod +x /usr/local/etc/rc.syshook.d/start/25-glb-vxlan
+fi
 
 # ── WebGUI Certificate Renewal ────────────────────────────────────────────────
 # One-time boot hook: renews the self-signed WebGUI certificate after OPNsense

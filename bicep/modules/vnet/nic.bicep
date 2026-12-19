@@ -6,6 +6,8 @@ param nsgId string = ''
 param loadBalancerBackendAddressPoolId string = ''
 param loadBalancerInboundNatRules string = ''
 param Location string = resourceGroup().location
+@sys.description('Static private IP address. Empty (default) = dynamic.')
+param privateIPAddress string = ''
 
 resource nic 'Microsoft.Network/networkInterfaces@2023-05-01' = {
   name: nicName
@@ -22,7 +24,8 @@ resource nic 'Microsoft.Network/networkInterfaces@2023-05-01' = {
           subnet: {
             id: subnetId
           }
-          privateIPAllocationMethod: 'Dynamic'
+          privateIPAllocationMethod: empty(privateIPAddress) ? 'Dynamic' : 'Static'
+          privateIPAddress: empty(privateIPAddress) ? null : privateIPAddress
           publicIPAddress: first(publicIPId) == '/' ? {
             id: publicIPId
           }:null

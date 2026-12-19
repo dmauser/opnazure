@@ -35,13 +35,13 @@
               "label": "OPNSense Scenario",
               "placeholder": "",
               "defaultValue": "TwoNics",
-              "toolTip": "Select the OPNSense scenario. Active-Active, TwoNics",
+              "toolTip": "Select the OPNSense scenario. Active-Active, TwoNics, GatewayLoadBalancer",
               "multiselect": false,
               "selectAll": false,
               "filter": false,
               "filterPlaceholder": "",
               "multiLine": true,
-              "defaultDescription": "Select the OPNSense scenario. Active-Active, TwoNics",
+              "defaultDescription": "Select the OPNSense scenario. Active-Active, TwoNics, GatewayLoadBalancer",
               "constraints": {
                 "allowedValues": [
                   {
@@ -53,6 +53,11 @@
                     "label": "TwoNics",
                     "description": "Single OPNSense Deployment with 2 Nics in a Trusted and Untrusted Subnets.",
                     "value": "TwoNics"
+                  },
+                  {
+                    "label": "GatewayLoadBalancer",
+                    "description": "Two OPNSense nodes in HA behind an Azure Gateway Load Balancer (VXLAN tunnels, bump-in-the-wire). Chain a consumer Standard Load Balancer frontend or public IP to the Gateway LB after deployment. The GLB frontend uses the 4th address of the Trusted-Subnet (.4 of a /24) and the NVAs the 5th/6th (.5/.6).",
+                    "value": "GatewayLoadBalancer"
                   }
                 ],
                 "required": true
@@ -167,7 +172,8 @@
               "name": "DeployWindows",
               "type": "Microsoft.Common.CheckBox",
               "label": "Deploy Windows Management VM in a Management Subnet.",
-              "constraints": {}
+              "constraints": {},
+              "visible": "[not(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'))]"
             },
             {
               "name": "WinUsername",
@@ -178,7 +184,7 @@
               "constraints": {
                 "required": true
               },
-              "visible": "[if(steps('VirtualMachineConfig').DeployWindows,true,false)]"
+              "visible": "[and(steps('VirtualMachineConfig').DeployWindows,not(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer')))]"
             },
             {
               "name": "WinPassword",
@@ -196,7 +202,7 @@
               "options": {
                 "hideConfirmation": false
               },
-              "visible": "[if(steps('VirtualMachineConfig').DeployWindows,true,false)]"
+              "visible": "[and(steps('VirtualMachineConfig').DeployWindows,not(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer')))]"
             }
           ]
         },
@@ -403,6 +409,51 @@
                 }
               },
               "visible": "[and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),not(steps('VirtualMachineConfig').DeployWindows))]"
+            },
+            {
+              "name": "vnetGatewayLoadBalancer",
+              "type": "Microsoft.Network.VirtualNetworkCombo",
+              "label": {
+                "virtualNetwork": "Select an Existing VNet.",
+                "subnets": "Select an existing subnet"
+              },
+              "toolTip": {
+                "virtualNetwork": "Creating a new VNet is not allowed, attempts to do so will fail",
+                "subnets": "Must select an existing subnet"
+              },
+              "defaultValue": {
+                "name": "OPN-VNET",
+                "addressPrefixSize": "/16"
+              },
+              "constraints": {
+                "minAddressPrefixSize": "/24"
+              },
+              "options": {
+                "hideExisting": false
+              },
+              "subnets": {
+                "Untrusted-Subnet": {
+                  "label": "Untrusted-Subnet",
+                  "defaultValue": {
+                    "name": "Untrusted-Subnet",
+                    "addressPrefixSize": "/24"
+                  },
+                  "constraints": {
+                    "minAddressPrefixSize": "/28"
+                  }
+                },
+                "Trusted-Subnet": {
+                  "label": "Trusted-Subnet",
+                  "defaultValue": {
+                    "name": "Trusted-Subnet",
+                    "addressPrefixSize": "/24"
+                  },
+                  "constraints": {
+                    "minAddressPrefixSize": "/28"
+                  }
+                }
+              },
+              "visible": "[equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer')]"
             }
           ]
         }
@@ -414,12 +465,12 @@
         "scenarioOption": "[steps('OPNSenseScenario').scenarioOption]",
         "virtualMachineSize": "[steps('VirtualMachineConfig').vmSize]",
         "virtualMachineName": "[steps('VirtualMachineConfig').vmName]",
-        "existingvirtualNetwork": "[if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.newOrExisting,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.newOrExisting,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.newOrExisting,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.newOrExisting)))]",
-        "VNETAddress": "[if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.addressPrefixes,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.addressPrefixes,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.addressPrefixes,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.addressPrefixes)))]",
-        "UntrustedSubnetCIDR": "[if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.subnets.Untrusted-Subnet.addressPrefix,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.subnets.Untrusted-Subnet.addressPrefix,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.subnets.Untrusted-Subnet.addressPrefix,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.subnets.Untrusted-Subnet.addressPrefix)))]",
-        "TrustedSubnetCIDR": "[if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.subnets.Trusted-Subnet.addressPrefix,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.subnets.Trusted-Subnet.addressPrefix,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.subnets.Trusted-Subnet.addressPrefix,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.subnets.Trusted-Subnet.addressPrefix)))]",
-        "existingUntrustedSubnetName": "[if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.subnets.Untrusted-Subnet.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.subnets.Untrusted-Subnet.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.subnets.Untrusted-Subnet.name,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.subnets.Untrusted-Subnet.name)))]",
-        "existingTrustedSubnetName": "[if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.subnets.Trusted-Subnet.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.subnets.Trusted-Subnet.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.subnets.Trusted-Subnet.name,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.subnets.Trusted-Subnet.name)))]",
+        "existingvirtualNetwork": "[if(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualNetworkConfig').vnetGatewayLoadBalancer.newOrExisting,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.newOrExisting,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.newOrExisting,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.newOrExisting,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.newOrExisting))))]",
+        "VNETAddress": "[if(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualNetworkConfig').vnetGatewayLoadBalancer.addressPrefixes,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.addressPrefixes,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.addressPrefixes,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.addressPrefixes,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.addressPrefixes))))]",
+        "UntrustedSubnetCIDR": "[if(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualNetworkConfig').vnetGatewayLoadBalancer.subnets.Untrusted-Subnet.addressPrefix,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.subnets.Untrusted-Subnet.addressPrefix,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.subnets.Untrusted-Subnet.addressPrefix,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.subnets.Untrusted-Subnet.addressPrefix,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.subnets.Untrusted-Subnet.addressPrefix))))]",
+        "TrustedSubnetCIDR": "[if(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualNetworkConfig').vnetGatewayLoadBalancer.subnets.Trusted-Subnet.addressPrefix,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.subnets.Trusted-Subnet.addressPrefix,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.subnets.Trusted-Subnet.addressPrefix,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.subnets.Trusted-Subnet.addressPrefix,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.subnets.Trusted-Subnet.addressPrefix))))]",
+        "existingUntrustedSubnetName": "[if(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualNetworkConfig').vnetGatewayLoadBalancer.subnets.Untrusted-Subnet.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.subnets.Untrusted-Subnet.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.subnets.Untrusted-Subnet.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.subnets.Untrusted-Subnet.name,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.subnets.Untrusted-Subnet.name))))]",
+        "existingTrustedSubnetName": "[if(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualNetworkConfig').vnetGatewayLoadBalancer.subnets.Trusted-Subnet.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.subnets.Trusted-Subnet.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.subnets.Trusted-Subnet.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.subnets.Trusted-Subnet.name,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.subnets.Trusted-Subnet.name))))]",
         "OpnScriptURI": "[steps('VirtualMachineConfig').OpnScriptURI]",
         "ShellScriptName": "[steps('VirtualMachineConfig').ShellScriptName]",
         "OpnVersion": "[steps('VirtualMachineConfig').OpnVersion]",
@@ -427,13 +478,13 @@
         "AcceptFreeBSDTerms": "[steps('OPNSenseScenario').AcceptFreeBSDTerms]",
         "OpnSensePassword": "[if(empty(steps('VirtualMachineConfig').OpnSensePassword),'opnsense',steps('VirtualMachineConfig').OpnSensePassword)]",
         "ManagementSourceIP": "[steps('VirtualMachineConfig').ManagementSourceIP]",
-        "DeployWindows": "[steps('VirtualMachineConfig').DeployWindows]",
+        "DeployWindows": "[and(steps('VirtualMachineConfig').DeployWindows,not(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer')))]",
         "WinUsername": "[steps('VirtualMachineConfig').WinUsername]",
         "WinPassword": "[steps('VirtualMachineConfig').WinPassword]",
         "existingWindowsSubnet": "[if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.subnets.Windows-Subnet.name,steps('VirtualNetworkConfig').vnetTwoNicsWindows.subnets.Windows-Subnet.name)]",
         "DeployWindowsSubnet": "[if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.subnets.Windows-Subnet.addressPrefix,steps('VirtualNetworkConfig').vnetTwoNicsWindows.subnets.Windows-Subnet.addressPrefix)]",
         "Location": "[steps('OPNSenseScenario').resourceScope.location.name]",
-        "virtualNetworkName": "[if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.name,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.name)))]"
+        "virtualNetworkName": "[if(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualNetworkConfig').vnetGatewayLoadBalancer.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.name,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.name))))]"
       },
       "kind": "ResourceGroup",
       "location": "[steps('OPNSenseScenario').resourceScope.location.name]",

@@ -27,7 +27,7 @@ This template creates a FreeBSD 15.1 VM from the Azure Marketplace and converts 
 
 **Highlights**
 
-- 🔥 **Two scenarios:** a single firewall (*TwoNics*), or an *Active-Active* pair behind Azure Standard load balancers with OPNsense HA preconfigured.
+- 🔥 **Three scenarios:** a single firewall (*TwoNics*), an *Active-Active* pair behind Azure Standard load balancers with OPNsense HA preconfigured, or an HA pair behind an Azure **Gateway Load Balancer** (*GatewayLoadBalancer*, VXLAN bump-in-the-wire).
 - 🌐 **New or existing VNet**, with an optional Windows 11 management VM.
 - 🔑 **Your own root password** at deployment time, hashed with bcrypt on the VM. It is also the HA sync password.
 - 📜 **Marketplace terms handled for you:** the deployment accepts the FreeBSD image terms in your subscription (opt-out available).
@@ -39,9 +39,9 @@ This template creates a FreeBSD 15.1 VM from the Azure Marketplace and converts 
 ### Azure portal
 
 1. Click **Deploy to Azure** above.
-2. Pick the scenario (*TwoNics* or *Active-Active*), the VM name and size, an **OPNsense password** and your **management source IP**.
+2. Pick the scenario (*TwoNics*, *Active-Active* or *GatewayLoadBalancer*), the VM name and size, an **OPNsense password** and your **management source IP**.
 3. Choose a new VNet or your existing VNet and subnets, then create.
-4. After about 10 minutes (TwoNics) or 20 minutes (Active-Active), open the WebGUI URL from the deployment outputs and sign in as `root`.
+4. After about 10 minutes (TwoNics) or 20 minutes (Active-Active, GatewayLoadBalancer), open the WebGUI URL from the deployment outputs and sign in as `root`.
 
 ### Azure CLI
 
@@ -58,7 +58,12 @@ az deployment group create -g opnsense-rg -f bicep/main.bicep -p bicep/main.para
      existingUntrustedSubnetName=<untrusted subnet> existingTrustedSubnetName=<trusted subnet> \
      OpnSensePassword='<your password>'
 
+# Gateway Load Balancer pair, new VNet
+az deployment group create -g opnsense-rg -f bicep/main.bicep -p bicep/main.parameters.json \
+  -p scenarioOption=GatewayLoadBalancer OpnSensePassword='<your password>'
+
 # WebGUI URL(s) and the next-hop IP for your route tables
+# (GatewayLoadBalancer: gatewayLoadBalancerFrontendId to chain your load balancer to)
 az deployment group show -g opnsense-rg -n main --query properties.outputs
 ```
 
@@ -70,7 +75,7 @@ The compiled template [`ARM/main.json`](ARM/main.json) takes the same parameters
 |---|---|
 | **Permissions** | Contributor on the target resource group. To let the deployment accept the FreeBSD image terms (the default), also the right to deploy at subscription scope, for example Contributor on the subscription. |
 | **FreeBSD image terms** | The image (publisher `freebsd`, offer `freebsd-15_1`, plan `15_1-release-amd64-gen2-zfs`) has terms that must be accepted once per subscription. `AcceptFreeBSDTerms=true` (default) does it for you; see below to do it manually. |
-| **vCPU quota** | 2 vCPUs per firewall with the default `Standard_B2s` (4 for Active-Active), plus 4 for the optional Windows VM (`Standard_B4ms`). |
+| **vCPU quota** | 2 vCPUs per firewall with the default `Standard_B2s` (4 for Active-Active and GatewayLoadBalancer), plus 4 for the optional Windows VM (`Standard_B4ms`). |
 
 <details>
 <summary><b>Accept the FreeBSD image terms manually</b> (when you only have resource group access)</summary>
@@ -89,12 +94,12 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
 
 ## Architecture
 
-| | TwoNics | Active-Active |
-|---|---|---|
-| **Firewalls** | 1 | 2 (Primary and Secondary) with CARP, pfsync and XMLRPC config sync |
-| **Load balancers** | none | Standard external load balancer (public IP) and internal HA-ports load balancer |
-| **WebGUI** | `https://<public IP>` | Primary `https://<public IP>:50443`, Secondary `https://<public IP>:50444` |
-| **Next hop for your UDRs** | Trusted NIC of the firewall | Internal load balancer frontend IP |
+| | TwoNics | Active-Active | GatewayLoadBalancer |
+|---|---|---|---|
+| **Firewalls** | 1 | 2 (Primary and Secondary) with CARP, pfsync and XMLRPC config sync | 2 (Primary and Secondary) with XMLRPC config sync |
+| **Load balancers** | none | Standard external load balancer (public IP) and internal HA-ports load balancer | Standard external load balancer (management NAT and outbound SNAT only) and a Gateway load balancer in the trusted subnet |
+| **WebGUI** | `https://<public IP>` | Primary `https://<public IP>:50443`, Secondary `https://<public IP>:50444` | Same as Active-Active |
+| **Next hop for your UDRs** | Trusted NIC of the firewall | Internal load balancer frontend IP | none: chain your Standard load balancer frontend (or VM public IP) to `gatewayLoadBalancerFrontendId` |
 
 <table>
 <tr>
@@ -111,17 +116,30 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
 </tr>
 </table>
 
-**Both scenarios**
+**All scenarios**
 
 - Use a new VNet (default `10.0.0.0/16`, with `Untrusted-Subnet` `10.0.0.0/24` and `Trusted-Subnet` `10.0.1.0/24`) or your existing VNet and subnets.
 - Give each firewall an untrusted NIC (WAN) and a trusted NIC (LAN), both with IP forwarding.
 - Attach an NSG named `<VM name>-NSG` to every NIC. It allows all traffic (filtering is done by OPNsense), except that with `ManagementSourceIP` set, the WebGUI (TCP 443) and SSH (TCP 22) only accept that source from the internet.
-- Can add a Windows 11 management VM in its own subnet, with a route table that sends `0.0.0.0/0` to the firewall.
+- Can add a Windows 11 management VM in its own subnet, with a route table that sends `0.0.0.0/0` to the firewall (TwoNics and Active-Active only).
 
 > [!WARNING]
 > With the default `ManagementSourceIP` of `*`, the WebGUI and the optional Windows VM's RDP (TCP 3389, on its own public IP) are reachable from **any** source. Set `ManagementSourceIP` to your public IP (for example `203.0.113.10/32`) to restrict them.
 
 **Active-Active details:** OPNsense answers the load balancers' health probes (TCP 443), the external load balancer's public IP is configured as a virtual IP for floating-IP rules, and the external load balancer has an example floating-IP rule for TCP 3389 plus an outbound SNAT rule for both firewalls.
+
+**GatewayLoadBalancer details:** the [Gateway Load Balancer](https://learn.microsoft.com/azure/load-balancer/gateway-overview) sends every packet for a chained frontend through one of the firewalls in VXLAN, and the firewall sends it back to the Gateway LB, which delivers it. Inbound and return traffic of a flow use the same firewall.
+
+- Fixed addresses in the trusted subnet: Gateway LB frontend at the 4th address (`10.0.1.4` in a `/24`), Primary at the 5th (`.5`), Secondary at the 6th (`.6`). In an existing subnet these must be free.
+- Gateway LB backend pool with two tunnel interfaces: *Internal* VNI 800 / UDP 10800 and *External* VNI 801 / UDP 10801, an HA-ports rule and a TCP 443 health probe.
+- On each firewall: `vxlan0` (VNI 800, interface **glbint**) and `vxlan1` (VNI 801, **glbext**) from its trusted NIC IP to the Gateway LB frontend, bridged in `bridge0`. Both NICs run at MTU 4000 so the 1550-byte VXLAN packets of full 1500-byte frames fit; the VXLAN and bridge interfaces stay at 1500. A boot hook (`/usr/local/etc/rc.syshook.d/start/25-glb-vxlan`) re-asserts this at every boot.
+- **Nothing passes until you add rules.** OPNsense filters on the bridge members: traffic from the internet to your service enters on **glbext**, the replies from your backend on **glbint**. For example, for a web server: pass TCP 80 in on *glbext*, pass any in on *glbint*. Make the changes on the Primary and sync them (*System › High Availability › Status › Synchronize*).
+- Chain after deployment, from the consumer side (another resource group or subscription is fine):
+
+  ```bash
+  GLB=$(az deployment group show -g opnsense-rg -n main --query properties.outputs.gatewayLoadBalancerFrontendId.value -o tsv)
+  az network lb frontend-ip update -g <consumer rg> --lb-name <consumer Standard LB> -n <frontend> --gateway-lb "$GLB"
+  ```
 
 **How it is installed:** after the VM is created, a Custom Script extension downloads [`scripts/configureopnsense.sh`](scripts/configureopnsense.sh), which writes the OPNsense configuration, runs opnsense-bootstrap and installs the Azure Linux Agent. The opnsense-bootstrap script and the Azure Linux Agent source are pinned to a tested version and checked against a SHA-256 before they run; OPNsense packages are verified by `pkg` with the OPNsense signing keys. The deployment finishes when the script is done; the VM reboots into OPNsense about a minute later.
 
@@ -131,8 +149,8 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 
 | Parameter | Default | Description |
 |---|---|---|
-| `scenarioOption` | `TwoNics` | `TwoNics` or `Active-Active` |
-| `virtualMachineName` | *(required)* | Firewall VM name. Active-Active appends `-Primary` and `-Secondary` |
+| `scenarioOption` | `TwoNics` | `TwoNics`, `Active-Active` or `GatewayLoadBalancer` |
+| `virtualMachineName` | *(required)* | Firewall VM name. Active-Active and GatewayLoadBalancer append `-Primary` and `-Secondary` |
 | `virtualMachineSize` | `Standard_B2s` | Must support 2 NICs |
 | `OpnSensePassword` | `opnsense` | Root password for the WebGUI and SSH (8–72 characters). In Active-Active it is also the HA sync password |
 | `ManagementSourceIP` | `*` | Public IP or CIDR allowed to reach the WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the Windows VM. `*` allows any source. If you publish your own service on TCP 443 or 22 through the firewall, keep `*` or add an NSG rule for it |
@@ -141,7 +159,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `existingvirtualNetwork` | `new` | `new` or `existing` |
 | `virtualNetworkName`, `VNETAddress`, `UntrustedSubnetCIDR`, `TrustedSubnetCIDR` | `OPN-VNET`, `10.0.0.0/16`, `10.0.0.0/24`, `10.0.1.0/24` | New VNet settings |
 | `existingUntrustedSubnetName`, `existingTrustedSubnetName` | | Subnet names when using an existing VNet |
-| `DeployWindows` | `false` | Deploy the optional Windows 11 management VM |
+| `DeployWindows` | `false` | Deploy the optional Windows 11 management VM (ignored with GatewayLoadBalancer) |
 | `WinUsername`, `WinPassword` | | Windows VM admin credentials (required when `DeployWindows` is `true`) |
 | `DeployWindowsSubnet` | `10.0.2.0/24` | Windows VM subnet prefix (new VNet) |
 | `existingWindowsSubnet` | | Windows VM subnet name (existing VNet) |
@@ -152,9 +170,11 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 
 | Output | Description |
 |---|---|
-| `publicIPAddress` | Public IP of the firewall (TwoNics) or of the external load balancer (Active-Active) |
+| `publicIPAddress` | Public IP of the firewall (TwoNics) or of the external load balancer (Active-Active, GatewayLoadBalancer) |
 | `opnSenseWebGuiUrls` | WebGUI URL(s) |
-| `trustedNextHopIP` | IP to use as next hop in your route tables |
+| `trustedNextHopIP` | IP to use as next hop in your route tables (empty for GatewayLoadBalancer) |
+| `gatewayLoadBalancerFrontendId` | GatewayLoadBalancer: frontend IP configuration ID to chain your load balancer or public IP to |
+| `gatewayLoadBalancerFrontendIP` | GatewayLoadBalancer: Gateway LB frontend IP (VXLAN remote endpoint) |
 
 ## After deployment
 
@@ -210,6 +230,8 @@ The template always deploys the `latest` version of the FreeBSD 15.1 image. If a
 
    For Active-Active, run it on the Secondary first with role `Secondary` (arguments 7 and 8 empty), then on the Primary with role `Primary`, the external load balancer's public IP as argument 7 and the Secondary's trusted NIC IP as argument 8.
 
+   For GatewayLoadBalancer, use roles `GLB-Secondary` / `GLB-Primary`, the Secondary's trusted IP as argument 8 (Primary only), and append two arguments: the firewall's own trusted NIC IP and the Gateway LB frontend IP.
+
 4. The VM reboots into OPNsense about a minute after the script ends.
 
 **Maintainers:** pin the last working image version in `bicep/modules/VM/opnsense.bicep` (`version: 'latest'`; list versions with `az vm image list --publisher freebsd --offer freebsd-15_1 --sku 15_1-release-amd64-gen2-zfs --all`), or move to an image that still ships Python 3.11, until Microsoft fixes the extension.
@@ -255,6 +277,7 @@ az deployment group create -g opnsense-test -f bicep/main.bicep -p bicep/main.pa
 | [Deployment Checker – Active-Active](.github/workflows/deploymentChecker-active-active.yml) | Manual | Same, Active-Active | [![active-active](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-active-active.yml/badge.svg?branch=dev)](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-active-active.yml) |
 | [Deployment Checker – new VNet TwoNics](.github/workflows/deploymentChecker-newvnet-two-nics.yml) | Manual | Same, new VNet | [![newvnet-two-nics](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-newvnet-two-nics.yml/badge.svg?branch=dev)](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-newvnet-two-nics.yml) |
 | [Deployment Checker – new VNet Active-Active](.github/workflows/deploymentChecker-newvnet-active-active.yml) | Manual | Same, new VNet, Active-Active | [![newvnet-active-active](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-newvnet-active-active.yml/badge.svg?branch=dev)](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-newvnet-active-active.yml) |
+| [Deployment Checker – new VNet Gateway LB](.github/workflows/deploymentChecker-newvnet-gateway-lb.yml) | Manual | Same, new VNet, GatewayLoadBalancer, plus a check of the Gateway LB (SKU, frontend IP, tunnel interfaces, 2 backends) | [![newvnet-gateway-lb](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-newvnet-gateway-lb.yml/badge.svg?branch=dev)](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker-newvnet-gateway-lb.yml) |
 
 The Deployment Checkers use the scripts from the branch they run on. All workflows sign in to Azure with **GitHub OIDC** (no stored password): repository secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` of an Entra app with federated credentials for this repository and Contributor on the test subscription.
 
@@ -262,6 +285,7 @@ The Deployment Checkers use the scripts from the branch they run on. All workflo
 
 ### Dec-2026
 
+- New **GatewayLoadBalancer** scenario: an OPNsense HA pair behind an Azure Gateway Load Balancer with the VXLAN tunnels, bridge and MTU preconfigured (ported from [azure-gateway-lb](https://github.com/dmauser/azure-gateway-lb)).
 - **OPNsense 26.7** is the default, installed on **FreeBSD 15.1** (publisher `freebsd`). Windows management VM updated to Windows 11 25H2.
 - New `ManagementSourceIP` parameter restricts the WebGUI, SSH and the Windows VM's RDP to your IP.
 - The opnsense-bootstrap script and the Azure Linux Agent source are pinned to tested versions and SHA-256 checked before they run.
