@@ -1,10 +1,11 @@
 name: Weekly Deployment Test
 # Deploys every scenario (TwoNics / Active-Active / GatewayLoadBalancer x new /
-# existing VNet) from the
-# published template (ARM/main.json, the one the "Deploy to Azure" button uses),
-# checks that the OPNsense WebGUI answers and accepts the deployment password,
-# checks the Gateway Load Balancer (GatewayLoadBalancer), and always deletes the
-# test resource groups.
+# existing VNet) from the published template (ARM/main.json, the one the "Deploy
+# to Azure" button uses, with its default scripts from master). Each combination
+# is one run of deployment-test.yml, shared with the Deployment Checker: it logs
+# in to every firewall with a random password, checks that 'opnsense' is
+# rejected and the Gateway Load Balancer is set up, and always deletes the test
+# resource group.
 #
 # Prerequisites
 # - AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID secrets: an Entra app
@@ -36,182 +37,28 @@ concurrency:
   group: weekly-deployment-test
   cancel-in-progress: false
 
-env:
-  LOCATION: eastus
-  TEMPLATE: ARM/main.json
-  PARAMETERS: ARM/main.parameters.json
-  VM_NAME: OPNsense
-  VNET: OPN-VNET
-  UNTRUSTED_SUBNET: Untrusted-Subnet
-  TRUSTED_SUBNET: Trusted-Subnet
-
 jobs:
   deploy-and-test:
     name: ${{ matrix.scenario }} (${{ matrix.vnet }} VNet)
     if: github.ref == 'refs/heads/master'
-    runs-on: ubuntu-latest
-    timeout-minutes: 75
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
         scenario: [TwoNics, Active-Active, GatewayLoadBalancer]
         vnet: [new, existing]
-    env:
-      RG: opnazure-weekly-${{ github.run_id }}-${{ matrix.scenario }}-${{ matrix.vnet }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Azure login
-        uses: azure/login@v2
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Generate the OPNsense password
-        run: |
-          PW="Wk$(openssl rand -hex 12)!"
-          echo "::add-mask::$PW"
-          echo "OPN_PASSWORD=$PW" >> "$GITHUB_ENV"
-
-      - name: Create resource group
-        run: |
-          az group create -n "$RG" -l "$LOCATION" --tags purpose=opnazure-weekly-test run="${{ github.run_id }}" -o none
-
-      - name: Create existing VNet
-        if: matrix.vnet == 'existing'
-        run: |
-          az network vnet create -g "$RG" -n "$VNET" --address-prefixes 10.0.0.0/16 -o none
-          az network vnet subnet create -g "$RG" --vnet-name "$VNET" -n "$UNTRUSTED_SUBNET" --address-prefixes 10.0.0.0/24 -o none
-          az network vnet subnet create -g "$RG" --vnet-name "$VNET" -n "$TRUSTED_SUBNET" --address-prefixes 10.0.1.0/24 -o none
-
-      - name: Deploy template
-        run: |
-          # Pass the custom password only when the template supports it, so the
-          # workflow also works with older templates (they keep 'opnsense').
-          EXTRA=()
-          if jq -e '.parameters.OpnSensePassword' "$TEMPLATE" > /dev/null; then
-            EXTRA+=(OpnSensePassword="$OPN_PASSWORD")
-          else
-            echo "OPN_PASSWORD=opnsense" >> "$GITHUB_ENV"
-            echo "::warning::Template has no OpnSensePassword parameter; testing the default password."
-          fi
-          az deployment group create -g "$RG" -n weekly-test \
-            -f "$TEMPLATE" -p "@$PARAMETERS" \
-            -p scenarioOption="${{ matrix.scenario }}" existingvirtualNetwork="${{ matrix.vnet }}" \
-               virtualMachineName="$VM_NAME" virtualNetworkName="$VNET" \
-               existingUntrustedSubnetName="$UNTRUSTED_SUBNET" existingTrustedSubnetName="$TRUSTED_SUBNET" \
-               DeployWindows=false "${EXTRA[@]}" \
-            --query properties.provisioningState -o tsv
-
-      - name: Record the FreeBSD image version
-        if: always()
-        run: |
-          for vm in $(az vm list -g "$RG" --query "[].name" -o tsv); do
-            ver=$(az vm show -g "$RG" -n "$vm" --query "join(':', [storageProfile.imageReference.offer, storageProfile.imageReference.sku, storageProfile.imageReference.exactVersion])" -o tsv)
-            echo "- ${{ matrix.scenario }} (${{ matrix.vnet }} VNet), $vm: \`$ver\`" >> "$GITHUB_STEP_SUMMARY"
-          done
-
-      - name: Show extension output on failure
-        if: failure()
-        run: |
-          mkdir -p failure
-          out="failure/${{ matrix.scenario }}-${{ matrix.vnet }}.txt"
-          echo "## ${{ matrix.scenario }} (${{ matrix.vnet }} VNet)" > "$out"
-          for vm in $(az vm list -g "$RG" --query "[].name" -o tsv); do
-            msg=$(az vm get-instance-view -g "$RG" -n "$vm" \
-              --query "instanceView.extensions[0].statuses[0].message" -o tsv 2>/dev/null || true)
-            echo "::group::$vm"; echo "$msg"; echo "::endgroup::"
-            printf '%s: %s\n' "$vm" "$(echo "$msg" | tail -c 1500)" >> "$out"
-            if echo "$msg" | grep -q "No module named 'imp'"; then
-              echo "::error title=Custom Script extension broken::$vm: the extension needs Python < 3.12 and the FreeBSD image now ships a newer Python. See the README section 'Custom Script extension broken'."
-              echo "EXTENSION_PYTHON_BREAK" >> "$out"
-            fi
-          done
-
-      - name: Upload failure details
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: failure-${{ matrix.scenario }}-${{ matrix.vnet }}
-          path: failure/
-          retention-days: 30
-
-      - name: Check WebGUI login
-        run: |
-          PIP=$(az network public-ip show -g "$RG" -n "$VM_NAME-PublicIP" --query ipAddress -o tsv)
-          if [ "${{ matrix.scenario }}" != "TwoNics" ]; then
-            URLS="https://$PIP:50443 https://$PIP:50444"
-          else
-            URLS="https://$PIP"
-          fi
-          cat > login.py <<'EOF'
-          """Usage: login.py <url> <password>. Exit 0 = login OK, 1 = rejected, 2 = unreachable."""
-          import http.cookiejar, re, ssl, sys, urllib.parse, urllib.request
-          url, pw = sys.argv[1].rstrip('/') + '/', sys.argv[2]
-          ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
-          op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx),
-                                           urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-          try:
-              page = op.open(url, timeout=20).read().decode('utf-8', 'replace')
-              data = {'usernamefld': 'root', 'passwordfld': pw, 'login': '1'}
-              m = re.search(r'<input type="hidden" name="([^"]+)" value="([^"]+)"', page)
-              if m:
-                  data[m.group(1)] = m.group(2)
-              body = op.open(url, urllib.parse.urlencode(data).encode(), timeout=20).read().decode('utf-8', 'replace')
-          except Exception as e:
-              print('unreachable:', type(e).__name__, e); sys.exit(2)
-          sys.exit(1 if 'usernamefld' in body else 0)
-          EOF
-          rc=0
-          for url in $URLS; do
-            # The VM reboots into OPNsense about a minute after the deployment ends.
-            # Require two successful logins 2 minutes apart, within 20 minutes.
-            ok=0
-            for i in $(seq 1 40); do
-              if python3 login.py "$url" "$OPN_PASSWORD"; then
-                ok=$((ok + 1)); [ $ok -ge 2 ] && break; sleep 120
-              else
-                ok=0; sleep 30
-              fi
-            done
-            if [ $ok -ge 2 ]; then
-              echo "✅ $url: login with the deployment password works"
-            else
-              echo "::error::$url: no successful login within 20 minutes"; rc=1; continue
-            fi
-            if [ "$OPN_PASSWORD" != "opnsense" ]; then
-              if python3 login.py "$url" opnsense; then
-                echo "::error::$url: the default password 'opnsense' is still accepted"; rc=1
-              else
-                echo "✅ $url: default password rejected"
-              fi
-            fi
-          done
-          exit $rc
-
-      - name: Check Gateway Load Balancer
-        if: matrix.scenario == 'GatewayLoadBalancer'
-        run: |
-          # Gateway SKU, frontend at the 4th address of the trusted subnet (10.0.1.4),
-          # both VXLAN tunnel interfaces and the two firewalls in the backend pool.
-          az network lb show -g "$RG" -n Gateway-LoadBalance \
-            --query "{sku:sku.name, frontendIP:frontendIPConfigurations[0].privateIPAddress, tunnels:backendAddressPools[0].tunnelInterfaces[].join(':', [type, to_string(identifier), to_string(port)]), backends:length(backendAddressPools[0].backendIPConfigurations)}" \
-            -o json | tee glb.json
-          python3 - <<'PY'
-          import json, sys
-          g = json.load(open('glb.json'))
-          ok = (g['sku'] == 'Gateway' and g['frontendIP'] == '10.0.1.4' and g['backends'] == 2
-                and sorted(g['tunnels']) == ['External:801:10801', 'Internal:800:10800'])
-          print('✅ Gateway Load Balancer as expected' if ok else '::error::Gateway Load Balancer not as expected')
-          sys.exit(0 if ok else 1)
-          PY
-
-      - name: Delete resource group
-        if: always()
-        run: |
-          az group delete -n "$RG" -y --no-wait || true
+    # The test itself (deploy, logins, Gateway LB check, cleanup, failure
+    # details) is shared with the Deployment Checker.
+    uses: ./.github/workflows/deployment-test.yml
+    with:
+      scenario: ${{ matrix.scenario }}
+      vnet: ${{ matrix.vnet }}
+      template: ARM/main.json
+      parameters: ARM/main.parameters.json
+      script-ref: ""
+      rg-prefix: opnazure-weekly
+      purpose-tag: opnazure-weekly-test
+    secrets: inherit
 
   open-issue:
     name: Open an issue on failure
