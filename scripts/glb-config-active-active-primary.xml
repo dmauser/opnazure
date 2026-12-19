@@ -204,6 +204,7 @@
       <scope>system</scope>
       <groupname>admins</groupname>
       <password>$2b$10$YRVoF4SgskIsrXOvOQjGieB9XqHPRra9R7d80B3BZdbY/j21TwBfS</password>
+      <dashboard>eyJvcHRpb25zIjpbXSwid2lkZ2V0cyI6W3siaWQiOiJzeXN0ZW1pbmZvcm1hdGlvbiIsIm1pblciOjIsIngiOjAsInkiOjAsImgiOjUwOSwid2lkZ2V0IjpbXX0seyJpZCI6Im1lbW9yeSIsIm1pblciOjEsIngiOjIsInkiOjAsImgiOjEyMywid2lkZ2V0IjpbXX0seyJpZCI6ImRpc2siLCJtaW5XIjoxLCJ4IjozLCJ5IjowLCJoIjoxMjMsIndpZGdldCI6W119LHsiaWQiOiJpbnRlcmZhY2VzdGF0aXN0aWNzIiwibWluVyI6MiwieCI6NCwieSI6MCwidyI6NCwiaCI6MzI2LCJ3aWRnZXQiOltdfSx7ImlkIjoiZmlyZXdhbGwiLCJtaW5XIjoyLCJ4Ijo4LCJ5IjowLCJ3Ijo0LCJoIjozMjYsIndpZGdldCI6W119LHsiaWQiOiJpbnRlcmZhY2VzIiwibWluVyI6Miwic2l6ZVRvQ29udGVudCI6NjUwLCJ4IjoyLCJ5IjoxMjMsImgiOjIxMywid2lkZ2V0IjpbXX0seyJpZCI6InNlcnZpY2VzIiwibWluVyI6MiwieCI6NCwieSI6MzI2LCJ3Ijo0LCJzaXplVG9Db250ZW50Ijo2NTAsImgiOjUzMCwid2lkZ2V0IjpbXX0seyJpZCI6InRyYWZmaWMiLCJtaW5XIjoyLCJ4Ijo4LCJ5IjozMjYsInciOjQsImgiOjQ0NSwid2lkZ2V0Ijp7ImludGVyZmFjZXMiOlsibGFuIiwid2FuIl19fSx7ImlkIjoiZ2F0ZXdheXMiLCJtaW5XIjoyLCJ4IjoyLCJ5IjozMzYsInNpemVUb0NvbnRlbnQiOjY1MCwiaCI6MjMzLCJ3aWRnZXQiOnsiZ2F0ZXdheXMiOlsiV0FOX0RIQ1AiLCI1YjE0MmFlMS05YmEwLTRiZmItOTY1Yi0yOTc4NTA3NTVmYTAiXX19LHsiaWQiOiJjcHUiLCJtaW5XIjoyLCJ4IjowLCJ5Ijo1MDksImgiOjE3Nywid2lkZ2V0Ijp7ImdyYXBocyI6WyJ0b3RhbCJdfX0seyJpZCI6ImFubm91bmNlbWVudHMiLCJtaW5XIjoyLCJ4IjoyLCJ5Ijo1NjksInNpemVUb0NvbnRlbnQiOjM1MCwiaCI6MzUwLCJ3aWRnZXQiOltdfV0sImxheW91dHMiOnsiMTIiOnsic3lzdGVtaW5mb3JtYXRpb24iOnsiaWQiOiJzeXN0ZW1pbmZvcm1hdGlvbiIsIngiOjAsInkiOjAsInciOjIsImgiOjUwOX0sIm1lbW9yeSI6eyJpZCI6Im1lbW9yeSIsIngiOjIsInkiOjAsInciOm51bGwsImgiOjEyM30sImRpc2siOnsiaWQiOiJkaXNrIiwieCI6MywieSI6MCwidyI6bnVsbCwiaCI6MTIzfSwiaW50ZXJmYWNlc3RhdGlzdGljcyI6eyJpZCI6ImludGVyZmFjZXN0YXRpc3RpY3MiLCJ4Ijo0LCJ5IjowLCJ3Ijo0LCJoIjozMjZ9LCJmaXJld2FsbCI6eyJpZCI6ImZpcmV3YWxsIiwieCI6OCwieSI6MCwidyI6NCwiaCI6MzI2fSwiaW50ZXJmYWNlcyI6eyJpZCI6ImludGVyZmFjZXMiLCJ4IjoyLCJ5IjoxMjMsInciOjIsImgiOjIxM30sInNlcnZpY2VzIjp7ImlkIjoic2VydmljZXMiLCJ4Ijo0LCJ5IjozMjYsInciOjQsImgiOjUzMH0sImdhdGV3YXlzIjp7ImlkIjoiZ2F0ZXdheXMiLCJ4IjoyLCJ5IjozMzYsInciOjIsImgiOjIzM30sImNwdSI6eyJpZCI6ImNwdSIsIngiOjAsInkiOjUwOSwidyI6MiwiaCI6MTc3fSwiYW5ub3VuY2VtZW50cyI6eyJpZCI6ImFubm91bmNlbWVudHMiLCJ4IjoyLCJ5Ijo1NjksInciOjIsImgiOjM1MH0sInRyYWZmaWMiOnsiaWQiOiJ0cmFmZmljIiwieCI6OCwieSI6MzI2LCJ3Ijo0LCJoIjo0NDV9fX19</dashboard>
       <uid>0</uid>
     </user>
     <nextuid>2000</nextuid>
@@ -957,6 +958,35 @@
         <insecuredomain/>
       </miscellaneous>
     </unboundplus>
+    <Gateways version="1.0.0" description="Gateways configuration">
+      <gateway_item uuid="5b142ae1-9ba0-4bfb-965b-297850755fa0">
+        <disabled>0</disabled>
+        <name>LAN_GW</name>
+        <descr/>
+        <interface>lan</interface>
+        <ipprotocol>inet</ipprotocol>
+        <gateway>yyy.yyy.yyy.yyy</gateway>
+        <defaultgw>0</defaultgw>
+        <fargw>0</fargw>
+        <monitor_disable>1</monitor_disable>
+        <monitor_noroute>0</monitor_noroute>
+        <monitor_killstates>0</monitor_killstates>
+        <monitor_killstates_priority>0</monitor_killstates_priority>
+        <monitor/>
+        <force_down>0</force_down>
+        <nosync>0</nosync>
+        <priority>255</priority>
+        <weight>1</weight>
+        <latencylow/>
+        <latencyhigh/>
+        <losslow/>
+        <losshigh/>
+        <interval/>
+        <time_period/>
+        <loss_interval/>
+        <data_length/>
+      </gateway_item>
+    </Gateways>
   </OPNsense>
   <cert>
     <refid>598102500f355</refid>
@@ -1042,19 +1072,7 @@
     <username>root</username>
     <password>opnsense</password>
   </hasync>
-  <gateways>
-    <gateway_item>
-      <interface>lan</interface>
-      <gateway>yyy.yyy.yyy.yyy</gateway>
-      <name>LAN_GW</name>
-      <priority>255</priority>
-      <weight>1</weight>
-      <ipprotocol>inet</ipprotocol>
-      <interval/>
-      <descr/>
-      <monitor_disable>1</monitor_disable>
-    </gateway_item>
-  </gateways>
+  <gateways/>
   <staticroutes>
     <route/>
   </staticroutes>
