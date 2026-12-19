@@ -114,6 +114,15 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
 <td align="center"><a href="https://app.diagrams.net/#Uhttps%3A%2F%2Fraw.githubusercontent.com%2Fdmauser%2Fopnazure%2Fmaster%2Fimages%2Ftwo-nics.drawio">Open in draw.io</a> · <a href="images/two-nics.drawio">source</a></td>
 <td align="center"><a href="https://app.diagrams.net/#Uhttps%3A%2F%2Fraw.githubusercontent.com%2Fdmauser%2Fopnazure%2Fmaster%2Fimages%2Factive-active.drawio">Open in draw.io</a> · <a href="images/active-active.drawio">source</a></td>
 </tr>
+<tr>
+<th colspan="2">GatewayLoadBalancer</th>
+</tr>
+<tr>
+<td colspan="2"><img src="images/gateway-lb.png" alt="GatewayLoadBalancer architecture: your application's public load balancer is chained to an Azure Gateway Load Balancer, which sends every packet in VXLAN through one of two OPNsense VMs; an external load balancer provides management access and outbound SNAT"></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><a href="https://app.diagrams.net/#Uhttps%3A%2F%2Fraw.githubusercontent.com%2Fdmauser%2Fopnazure%2Fmaster%2Fimages%2Fgateway-lb.drawio">Open in draw.io</a> · <a href="images/gateway-lb.drawio">source</a></td>
+</tr>
 </table>
 
 **All scenarios**

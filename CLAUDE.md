@@ -75,9 +75,9 @@ Debugging a failed deployment: `az vm boot-diagnostics get-boot-log -g <rg> -n <
 - `lll.lll.lll.lll` / `rrr.rrr.rrr.rrr` – GLB configs only: VXLAN local (own trusted IP) and remote (GLB frontend) endpoints
 - root password hash `$2b$10$YRVo...` (= `opnsense`) and the Primary's HA sync `<password>opnsense</password>` – replaced when a custom `OpnSensePassword` is given.
 
-Changes to firewall rules, interfaces, or HA settings usually need to be made consistently in the three non-GLB XML files (and the two GLB ones where relevant). The GLB XMLs still use the legacy `<gateways>` section for `LAN_GW`.
+Changes to firewall rules, interfaces, or HA settings usually need to be made consistently in the three non-GLB XML files (and the two GLB ones where relevant).
 
-`LAN_GW` is defined in the `<OPNsense><Gateways>` model (not the legacy `<gateways>` section) with the fixed UUID `5b142ae1-9ba0-4bfb-965b-297850755fa0`, which the base64 `<dashboard>` Gateways widget references. A legacy entry is migrated with a random UUID and the widget then only shows `WAN_DHCP`.
+In all five XMLs, `LAN_GW` is defined in the `<OPNsense><Gateways>` model (not the legacy `<gateways>` section) with the fixed UUID `5b142ae1-9ba0-4bfb-965b-297850755fa0`, which the base64 `<dashboard>` Gateways widget references. A legacy entry is migrated with a random UUID and the widget then only shows `WAN_DHCP`. Architecture diagrams are `images/*.drawio` (uncompressed draw.io XML) with PNG exports next to them; the README links each to app.diagrams.net.
 
 ### Azure-specific OPNsense quirks (in configureopnsense.sh)
 - Static ARP entry for `168.63.129.16` and a boot hook deleting its host route – required for LB health probes and waagent/platform reachability.
