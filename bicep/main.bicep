@@ -1,8 +1,9 @@
 // Parameters
-@sys.description('Select a valid scenario. Active Active: Two OPNSenses deployed in HA mode using SLB and ILB. Two Nics: Single OPNSense deployed with two Nics.')
+@sys.description('Select a valid scenario. Active Active: Two OPNSenses deployed in HA mode using SLB and ILB. Two Nics: Single OPNSense deployed with two Nics. GatewayLoadBalancer: Two OPNSenses in HA behind an Azure Gateway Load Balancer (VXLAN bump-in-the-wire); chain a consumer Standard LB or public IP frontend to it.')
 @allowed([
   'Active-Active'
   'TwoNics'
+  'GatewayLoadBalancer'
 ])
 param scenarioOption string = 'TwoNics'
 
@@ -58,7 +59,7 @@ param WALinuxVersion string = '2.15.0.1'
 @minLength(8)
 param OpnSensePassword string = 'opnsense'
 
-@sys.description('Deploy Windows VM Trusted Subnet')
+@sys.description('Deploy Windows VM Trusted Subnet. Not supported (ignored) with GatewayLoadBalancer: a Gateway Load Balancer is not a routing next hop.')
 param DeployWindows bool = false
 
 @sys.description('Only required in case of Deploying Windows VM. Windows Admin username (Used to login in Windows VM).')
@@ -124,6 +125,20 @@ var internalLoadBalancingRuleName = 'Internal-HA-Port-Rule'
 var externalLoadBalanceNatRuleName1 = 'primary-nva-mgmt'
 var externalLoadBalanceNatRuleName2 = 'scondary-nva-mgmt'
 var useexistingvirtualNetwork = existingvirtualNetwork == 'new' ? false : true
+
+// Gateway Load Balancer scenario: an active-active pair like Active-Active, but the
+// trusted NICs sit behind a Gateway SKU load balancer (VXLAN tunnels) instead of an
+// internal HA-ports LB. The external LB keeps only the management NAT rules and outbound SNAT.
+var isActiveActive = scenarioOption == 'Active-Active'
+var isGLB = scenarioOption == 'GatewayLoadBalancer'
+var isHAPair = isActiveActive || isGLB
+var deployWindowsVM = DeployWindows && !isGLB
+var gatewayLoadBalanceName = 'Gateway-LoadBalance'
+var gatewayLoadBalanceFIPConfName = 'FW'
+var gatewayLoadBalanceBAPName = 'OPNSense'
+var gatewayLoadBalanceProbeName = 'HTTPs'
+var gatewayLoadBalancingRuleName = 'GWLB-HA-Port-Rule'
+var trustedSubnetFullName = '${virtualNetworkName}/${useexistingvirtualNetwork ? existingTrustedSubnetName : trustedSubnetName}'
 
 var windowsvmsubnetname = 'Windows-VM-Subnet'
 var winvmroutetablename = 'winvmroutetable'
@@ -250,7 +265,7 @@ module vnet 'modules/vnet/vnet.bicep' = if(useexistingvirtualNetwork == false) {
     location: Location
     vnetAddressSpace: VNETAddress
     vnetName: virtualNetworkName
-    subnets: DeployWindows == true ? [
+    subnets: deployWindowsVM ? [
       {
         name: untrustedSubnetName
         properties: {
@@ -311,12 +326,12 @@ resource trustedSubnet 'Microsoft.Network/virtualNetworks/subnets@2023-05-01' ex
   name: '${virtualNetworkName}/${useexistingvirtualNetwork ? existingTrustedSubnetName : trustedSubnetName}'
 }
 
-resource windowsvmsubnet 'Microsoft.Network/virtualNetworks/subnets@2023-05-01' existing = if (DeployWindows) {
+resource windowsvmsubnet 'Microsoft.Network/virtualNetworks/subnets@2023-05-01' existing = if (deployWindowsVM) {
   name: '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}'
 }
 
 // External Load Balancer
-module elb 'modules/vnet/lb.bicep' = if(scenarioOption == 'Active-Active'){
+module elb 'modules/vnet/lb.bicep' = if(isHAPair){
   name: externalLoadBalanceName
   params: {
     Location: Location
@@ -336,7 +351,8 @@ module elb 'modules/vnet/lb.bicep' = if(scenarioOption == 'Active-Active'){
         name: externalLoadBalanceBAPName
       }
     ]
-    loadBalancingRules: [
+    // GatewayLoadBalancer: no load-balancing rule (inbound traffic arrives through the GLB chain).
+    loadBalancingRules: isGLB ? [] : [
       {
         name: externalLoadBalancingRuleName
         properties: {
@@ -486,9 +502,106 @@ module ilb 'modules/vnet/lb.bicep' = if(scenarioOption == 'Active-Active'){
   ]
 }
 
-// Create OPNSense Active-Active
+// Gateway Load Balancer scenario: static trusted-subnet addresses and the Gateway LB
+module glbAddresses 'modules/vnet/glb-addresses.bicep' = if (isGLB) {
+  name: 'glb-addresses'
+  params: {
+    trustedSubnetName: trustedSubnetFullName
+  }
+  dependsOn: [
+    vnet
+  ]
+}
+
+module glb 'modules/vnet/lb.bicep' = if (isGLB) {
+  name: gatewayLoadBalanceName
+  params: {
+    Location: Location
+    lbName: gatewayLoadBalanceName
+    skuName: 'Gateway'
+    frontendIPConfigurations: [
+      {
+        name: gatewayLoadBalanceFIPConfName
+        properties: {
+          privateIPAllocationMethod: 'Static'
+          privateIPAddress: glbAddresses!.outputs.glbFrontendIP
+          subnet: {
+            id: trustedSubnet.id
+          }
+          privateIPAddressVersion: 'IPv4'
+        }
+      }
+    ]
+    backendAddressPools: [
+      {
+        name: gatewayLoadBalanceBAPName
+        properties: {
+          // VXLAN tunnels to the NVAs: internal (consumer side) VNI 800 / UDP 10800,
+          // external (internet side) VNI 801 / UDP 10801. Must match the GLB config XMLs.
+          tunnelInterfaces: [
+            {
+              port: 10800
+              identifier: 800
+              protocol: 'VXLAN'
+              type: 'Internal'
+            }
+            {
+              port: 10801
+              identifier: 801
+              protocol: 'VXLAN'
+              type: 'External'
+            }
+          ]
+        }
+      }
+    ]
+    loadBalancingRules: [
+      {
+        name: gatewayLoadBalancingRuleName
+        properties: {
+          frontendPort: 0
+          backendPort: 0
+          protocol: 'All'
+          frontendIPConfiguration: {
+            id: resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', gatewayLoadBalanceName, gatewayLoadBalanceFIPConfName)
+          }
+          disableOutboundSnat: true
+          backendAddressPool: {
+            id: resourceId('Microsoft.Network/loadBalancers/backendAddressPools', gatewayLoadBalanceName, gatewayLoadBalanceBAPName)
+          }
+          backendAddressPools: [
+            {
+              id: resourceId('Microsoft.Network/loadBalancers/backendAddressPools', gatewayLoadBalanceName, gatewayLoadBalanceBAPName)
+            }
+          ]
+          probe: {
+            id: resourceId('Microsoft.Network/loadBalancers/probes', gatewayLoadBalanceName, gatewayLoadBalanceProbeName)
+          }
+        }
+      }
+    ]
+    probe: [
+      {
+        name: gatewayLoadBalanceProbeName
+        properties: {
+          port: 443
+          protocol: 'Tcp'
+          intervalInSeconds: 5
+          numberOfProbes: 2
+        }
+      }
+    ]
+  }
+  dependsOn: [
+    vnet
+    nsgopnsense
+    publicip
+  ]
+}
+
+// Create OPNSense Active-Active (also the GatewayLoadBalancer pair)
 // Create OPNsense Secondary
-module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Active-Active'){
+module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(isHAPair){
   name: VMOPNsenseSecondaryName
   params: {
     Location: Location
@@ -496,13 +609,16 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Act
       OpnScriptURI: OpnScriptURI
       OpnVersion: OpnVersion
       WALinuxVersion: WALinuxVersion
-      OpnType: 'Secondary'
+      OpnType: isGLB ? 'GLB-Secondary' : 'Secondary'
       TrustedSubnetName: '${virtualNetworkName}/${useexistingvirtualNetwork ? existingTrustedSubnetName : trustedSubnetName}'
-      WindowsSubnetName: DeployWindows ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
+      WindowsSubnetName: deployWindowsVM ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
       publicIPAddress: publicip.outputs.publicipAddress
       opnSenseSecondarytrustedNicIP: ''
       OpnSensePasswordB64: OpnSensePasswordB64
+      LocalIP: isGLB ? glbAddresses!.outputs.secondaryTrustedIP : ''
+      GLBIP: isGLB ? glbAddresses!.outputs.glbFrontendIP : ''
     }
+    trustedNicPrivateIP: isGLB ? glbAddresses!.outputs.secondaryTrustedIP : ''
     OPNScriptURI: OpnScriptURI
     ShellScriptName: ShellScriptName
     TempPassword: TempPassword
@@ -514,9 +630,9 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Act
     virtualMachineName: VMOPNsenseSecondaryName
     virtualMachineSize: virtualMachineSize
     nsgId: nsgopnsense.outputs.nsgID
-    ExternalLoadBalancerBackendAddressPoolId: scenarioOption == 'Active-Active' ? elb.outputs.backendAddressPools[0].id : ''
-    InternalLoadBalancerBackendAddressPoolId: scenarioOption == 'Active-Active' ? ilb.outputs.backendAddressPools[0].id : ''
-    ExternalloadBalancerInboundNatRulesId: scenarioOption == 'Active-Active' ? elb.outputs.inboundNatRules[1].id : ''
+    ExternalLoadBalancerBackendAddressPoolId: isHAPair ? elb!.outputs.backendAddressPools[0].id : ''
+    InternalLoadBalancerBackendAddressPoolId: isActiveActive ? ilb!.outputs.backendAddressPools[0].id : isGLB ? glb!.outputs.backendAddressPools[0].id : ''
+    ExternalloadBalancerInboundNatRulesId: isHAPair ? elb!.outputs.inboundNatRules[1].id : ''
   }
   dependsOn: [
     freebsdTermsAccept
@@ -528,7 +644,7 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Act
 }
 
 // Create OPNsense Primary
-module opnSensePrimary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Active-Active'){
+module opnSensePrimary 'modules/VM/opnsense.bicep' = if(isHAPair){
   name: VMOPNsensePrimaryName
   params: {
     Location: Location
@@ -536,13 +652,16 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Activ
       OpnScriptURI: OpnScriptURI
       OpnVersion: OpnVersion
       WALinuxVersion: WALinuxVersion
-      OpnType: 'Primary'
+      OpnType: isGLB ? 'GLB-Primary' : 'Primary'
       TrustedSubnetName: '${virtualNetworkName}/${useexistingvirtualNetwork ? existingTrustedSubnetName : trustedSubnetName}'
-      WindowsSubnetName: DeployWindows ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
+      WindowsSubnetName: deployWindowsVM ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
       publicIPAddress: publicip.outputs.publicipAddress
-      opnSenseSecondarytrustedNicIP: scenarioOption == 'Active-Active' ? opnSenseSecondary.outputs.trustedNicIP : ''
+      opnSenseSecondarytrustedNicIP: isHAPair ? opnSenseSecondary!.outputs.trustedNicIP : ''
       OpnSensePasswordB64: OpnSensePasswordB64
+      LocalIP: isGLB ? glbAddresses!.outputs.primaryTrustedIP : ''
+      GLBIP: isGLB ? glbAddresses!.outputs.glbFrontendIP : ''
     }
+    trustedNicPrivateIP: isGLB ? glbAddresses!.outputs.primaryTrustedIP : ''
     OPNScriptURI: OpnScriptURI
     ShellScriptName: ShellScriptName
     TempPassword: TempPassword
@@ -554,9 +673,9 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(scenarioOption == 'Activ
     virtualMachineName: VMOPNsensePrimaryName
     virtualMachineSize: virtualMachineSize
     nsgId: nsgopnsense.outputs.nsgID
-    ExternalLoadBalancerBackendAddressPoolId: scenarioOption == 'Active-Active' ? elb.outputs.backendAddressPools[0].id : ''
-    InternalLoadBalancerBackendAddressPoolId: scenarioOption == 'Active-Active' ? ilb.outputs.backendAddressPools[0].id : ''
-    ExternalloadBalancerInboundNatRulesId: scenarioOption == 'Active-Active' ? elb.outputs.inboundNatRules[0].id : ''
+    ExternalLoadBalancerBackendAddressPoolId: isHAPair ? elb!.outputs.backendAddressPools[0].id : ''
+    InternalLoadBalancerBackendAddressPoolId: isActiveActive ? ilb!.outputs.backendAddressPools[0].id : isGLB ? glb!.outputs.backendAddressPools[0].id : ''
+    ExternalloadBalancerInboundNatRulesId: isHAPair ? elb!.outputs.inboundNatRules[0].id : ''
   }
   dependsOn: [
     freebsdTermsAccept
@@ -575,7 +694,7 @@ module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNi
       WALinuxVersion: WALinuxVersion
       OpnType: 'TwoNics'
       TrustedSubnetName: '${virtualNetworkName}/${useexistingvirtualNetwork ? existingTrustedSubnetName : trustedSubnetName}'
-      WindowsSubnetName: DeployWindows ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
+      WindowsSubnetName: deployWindowsVM ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
       publicIPAddress: ''
       opnSenseSecondarytrustedNicIP: ''
       OpnSensePasswordB64: OpnSensePasswordB64
@@ -601,7 +720,7 @@ module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNi
 }
 
 // Windows11 Client Resources
-module nsgwinvm 'modules/vnet/nsg.bicep' = if (DeployWindows) {
+module nsgwinvm 'modules/vnet/nsg.bicep' = if (deployWindowsVM) {
   name: winvmnetworkSecurityGroupName
   params: {
     Location: Location
@@ -642,7 +761,7 @@ module nsgwinvm 'modules/vnet/nsg.bicep' = if (DeployWindows) {
   ]
 }
 
-module winvmpublicip 'modules/vnet/publicip.bicep' = if (DeployWindows) {
+module winvmpublicip 'modules/vnet/publicip.bicep' = if (deployWindowsVM) {
   name: winvmpublicipName
   params: {
     location: Location
@@ -662,7 +781,7 @@ module winvmpublicip 'modules/vnet/publicip.bicep' = if (DeployWindows) {
   ]
 }
 
-module winvmroutetable 'modules/vnet/routetable.bicep' = if (DeployWindows) {
+module winvmroutetable 'modules/vnet/routetable.bicep' = if (deployWindowsVM) {
   name: winvmroutetablename
   params: {
     location: Location
@@ -675,7 +794,7 @@ module winvmroutetable 'modules/vnet/routetable.bicep' = if (DeployWindows) {
   ]
 }
 
-module winvmroutetableroutes 'modules/vnet/routetableroutes.bicep' = if (DeployWindows) {
+module winvmroutetableroutes 'modules/vnet/routetableroutes.bicep' = if (deployWindowsVM) {
   name: '${winvmroutetablename}-default'
   params: {
     routetableName: winvmroutetablename
@@ -691,7 +810,7 @@ module winvmroutetableroutes 'modules/vnet/routetableroutes.bicep' = if (DeployW
   ]
 }
 
-module winvm 'modules/VM/windows11-vm.bicep' = if (DeployWindows) {
+module winvm 'modules/VM/windows11-vm.bicep' = if (deployWindowsVM) {
   name: winvmName
   params: {
     Location: Location
@@ -712,10 +831,14 @@ module winvm 'modules/VM/windows11-vm.bicep' = if (DeployWindows) {
 
 // Outputs
 output publicIPAddress string = publicip.outputs.publicipAddress
-output opnSenseWebGuiUrls array = scenarioOption == 'Active-Active' ? [
+output opnSenseWebGuiUrls array = isHAPair ? [
   'https://${publicip.outputs.publicipAddress}:50443'
   'https://${publicip.outputs.publicipAddress}:50444'
 ] : [
   'https://${publicip.outputs.publicipAddress}'
 ]
-output trustedNextHopIP string = scenarioOption == 'Active-Active' ? ilb.outputs.frontendIP.privateIPAddress : opnSenseTwoNics.outputs.trustedNicIP
+output trustedNextHopIP string = isActiveActive ? ilb!.outputs.frontendIP.privateIPAddress : scenarioOption == 'TwoNics' ? opnSenseTwoNics!.outputs.trustedNicIP : ''
+@sys.description('GatewayLoadBalancer only: frontend IP configuration ID to chain a consumer Standard LB frontend or VM public IP to (az network lb frontend-ip update --gateway-lb <id>).')
+output gatewayLoadBalancerFrontendId string = isGLB ? resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', gatewayLoadBalanceName, gatewayLoadBalanceFIPConfName) : ''
+@sys.description('GatewayLoadBalancer only: GLB frontend IP (VXLAN remote endpoint of both NVAs).')
+output gatewayLoadBalancerFrontendIP string = isGLB ? glbAddresses!.outputs.glbFrontendIP : ''

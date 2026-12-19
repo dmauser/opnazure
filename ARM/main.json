@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "11772110055265038484"
+      "templateHash": "11692462525037864026"
     }
   },
   "parameters": {
@@ -14,10 +14,11 @@
       "defaultValue": "TwoNics",
       "allowedValues": [
         "Active-Active",
-        "TwoNics"
+        "TwoNics",
+        "GatewayLoadBalancer"
       ],
       "metadata": {
-        "description": "Select a valid scenario. Active Active: Two OPNSenses deployed in HA mode using SLB and ILB. Two Nics: Single OPNSense deployed with two Nics."
+        "description": "Select a valid scenario. Active Active: Two OPNSenses deployed in HA mode using SLB and ILB. Two Nics: Single OPNSense deployed with two Nics. GatewayLoadBalancer: Two OPNSenses in HA behind an Azure Gateway Load Balancer (VXLAN bump-in-the-wire); chain a consumer Standard LB or public IP frontend to it."
       }
     },
     "virtualMachineSize": {
@@ -134,7 +135,7 @@
       "type": "bool",
       "defaultValue": false,
       "metadata": {
-        "description": "Deploy Windows VM Trusted Subnet"
+        "description": "Deploy Windows VM Trusted Subnet. Not supported (ignored) with GatewayLoadBalancer: a Gateway Load Balancer is not a routing next hop."
       }
     },
     "WinUsername": {
@@ -220,6 +221,16 @@
     "externalLoadBalanceNatRuleName1": "primary-nva-mgmt",
     "externalLoadBalanceNatRuleName2": "scondary-nva-mgmt",
     "useexistingvirtualNetwork": "[if(equals(parameters('existingvirtualNetwork'), 'new'), false(), true())]",
+    "isActiveActive": "[equals(parameters('scenarioOption'), 'Active-Active')]",
+    "isGLB": "[equals(parameters('scenarioOption'), 'GatewayLoadBalancer')]",
+    "isHAPair": "[or(variables('isActiveActive'), variables('isGLB'))]",
+    "deployWindowsVM": "[and(parameters('DeployWindows'), not(variables('isGLB')))]",
+    "gatewayLoadBalanceName": "Gateway-LoadBalance",
+    "gatewayLoadBalanceFIPConfName": "FW",
+    "gatewayLoadBalanceBAPName": "OPNSense",
+    "gatewayLoadBalanceProbeName": "HTTPs",
+    "gatewayLoadBalancingRuleName": "GWLB-HA-Port-Rule",
+    "trustedSubnetFullName": "[format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName')))]",
     "windowsvmsubnetname": "Windows-VM-Subnet",
     "winvmroutetablename": "winvmroutetable",
     "winvmName": "VM-Win11Client",
@@ -431,7 +442,7 @@
           "vnetName": {
             "value": "[parameters('virtualNetworkName')]"
           },
-          "subnets": "[if(equals(parameters('DeployWindows'), true()), createObject('value', createArray(createObject('name', variables('untrustedSubnetName'), 'properties', createObject('addressPrefix', parameters('UntrustedSubnetCIDR'))), createObject('name', variables('trustedSubnetName'), 'properties', createObject('addressPrefix', parameters('TrustedSubnetCIDR'))), createObject('name', variables('windowsvmsubnetname'), 'properties', createObject('addressPrefix', parameters('DeployWindowsSubnet'))))), createObject('value', createArray(createObject('name', variables('untrustedSubnetName'), 'properties', createObject('addressPrefix', parameters('UntrustedSubnetCIDR'))), createObject('name', variables('trustedSubnetName'), 'properties', createObject('addressPrefix', parameters('TrustedSubnetCIDR'))))))]"
+          "subnets": "[if(variables('deployWindowsVM'), createObject('value', createArray(createObject('name', variables('untrustedSubnetName'), 'properties', createObject('addressPrefix', parameters('UntrustedSubnetCIDR'))), createObject('name', variables('trustedSubnetName'), 'properties', createObject('addressPrefix', parameters('TrustedSubnetCIDR'))), createObject('name', variables('windowsvmsubnetname'), 'properties', createObject('addressPrefix', parameters('DeployWindowsSubnet'))))), createObject('value', createArray(createObject('name', variables('untrustedSubnetName'), 'properties', createObject('addressPrefix', parameters('UntrustedSubnetCIDR'))), createObject('name', variables('trustedSubnetName'), 'properties', createObject('addressPrefix', parameters('TrustedSubnetCIDR'))))))]"
         },
         "template": {
           "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
@@ -566,7 +577,7 @@
       }
     },
     {
-      "condition": "[equals(parameters('scenarioOption'), 'Active-Active')]",
+      "condition": "[variables('isHAPair')]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "[variables('externalLoadBalanceName')]",
@@ -601,34 +612,7 @@
               }
             ]
           },
-          "loadBalancingRules": {
-            "value": [
-              {
-                "name": "[variables('externalLoadBalancingRuleName')]",
-                "properties": {
-                  "frontendPort": 3389,
-                  "backendPort": 3389,
-                  "enableFloatingIP": true,
-                  "protocol": "Tcp",
-                  "frontendIPConfiguration": {
-                    "id": "[resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', variables('externalLoadBalanceName'), variables('externalLoadBalanceFIPConfName'))]"
-                  },
-                  "disableOutboundSnat": true,
-                  "backendAddressPool": {
-                    "id": "[resourceId('Microsoft.Network/loadBalancers/backendAddressPools', variables('externalLoadBalanceName'), variables('externalLoadBalanceBAPName'))]"
-                  },
-                  "backendAddressPools": [
-                    {
-                      "id": "[resourceId('Microsoft.Network/loadBalancers/backendAddressPools', variables('externalLoadBalanceName'), variables('externalLoadBalanceBAPName'))]"
-                    }
-                  ],
-                  "probe": {
-                    "id": "[resourceId('Microsoft.Network/loadBalancers/probes', variables('externalLoadBalanceName'), variables('externalLoadBalanceProbeName'))]"
-                  }
-                }
-              }
-            ]
-          },
+          "loadBalancingRules": "[if(variables('isGLB'), createObject('value', createArray()), createObject('value', createArray(createObject('name', variables('externalLoadBalancingRuleName'), 'properties', createObject('frontendPort', 3389, 'backendPort', 3389, 'enableFloatingIP', true(), 'protocol', 'Tcp', 'frontendIPConfiguration', createObject('id', resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', variables('externalLoadBalanceName'), variables('externalLoadBalanceFIPConfName'))), 'disableOutboundSnat', true(), 'backendAddressPool', createObject('id', resourceId('Microsoft.Network/loadBalancers/backendAddressPools', variables('externalLoadBalanceName'), variables('externalLoadBalanceBAPName'))), 'backendAddressPools', createArray(createObject('id', resourceId('Microsoft.Network/loadBalancers/backendAddressPools', variables('externalLoadBalanceName'), variables('externalLoadBalanceBAPName')))), 'probe', createObject('id', resourceId('Microsoft.Network/loadBalancers/probes', variables('externalLoadBalanceName'), variables('externalLoadBalanceProbeName'))))))))]",
           "inboundNatRules": {
             "value": [
               {
@@ -697,7 +681,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "11093822130742507352"
+              "templateHash": "10254601102050051157"
             }
           },
           "parameters": {
@@ -731,6 +715,17 @@
             "Location": {
               "type": "string",
               "defaultValue": "[resourceGroup().location]"
+            },
+            "skuName": {
+              "type": "string",
+              "defaultValue": "Standard",
+              "allowedValues": [
+                "Standard",
+                "Gateway"
+              ],
+              "metadata": {
+                "description": "Load balancer SKU: Standard, or Gateway for the Gateway Load Balancer scenario."
+              }
             }
           },
           "resources": [
@@ -740,7 +735,7 @@
               "name": "[parameters('lbName')]",
               "location": "[parameters('Location')]",
               "sku": {
-                "name": "Standard",
+                "name": "[parameters('skuName')]",
                 "tier": "Regional"
               },
               "properties": {
@@ -859,7 +854,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "11093822130742507352"
+              "templateHash": "10254601102050051157"
             }
           },
           "parameters": {
@@ -893,6 +888,17 @@
             "Location": {
               "type": "string",
               "defaultValue": "[resourceGroup().location]"
+            },
+            "skuName": {
+              "type": "string",
+              "defaultValue": "Standard",
+              "allowedValues": [
+                "Standard",
+                "Gateway"
+              ],
+              "metadata": {
+                "description": "Load balancer SKU: Standard, or Gateway for the Gateway Load Balancer scenario."
+              }
             }
           },
           "resources": [
@@ -902,7 +908,7 @@
               "name": "[parameters('lbName')]",
               "location": "[parameters('Location')]",
               "sku": {
-                "name": "Standard",
+                "name": "[parameters('skuName')]",
                 "tier": "Regional"
               },
               "properties": {
@@ -938,7 +944,261 @@
       ]
     },
     {
-      "condition": "[equals(parameters('scenarioOption'), 'Active-Active')]",
+      "condition": "[variables('isGLB')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "glb-addresses",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "trustedSubnetName": {
+            "value": "[variables('trustedSubnetFullName')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "13975604306901134726"
+            }
+          },
+          "parameters": {
+            "trustedSubnetName": {
+              "type": "string",
+              "metadata": {
+                "description": "Trusted subnet as <vnet>/<subnet>."
+              }
+            }
+          },
+          "resources": [],
+          "outputs": {
+            "trustedGateway": {
+              "type": "string",
+              "value": "[cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('trustedSubnetName'), '/')[0], split(parameters('trustedSubnetName'), '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('trustedSubnetName'), '/')[0], split(parameters('trustedSubnetName'), '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('trustedSubnetName'), '/')[0], split(parameters('trustedSubnetName'), '/')[1]), '2023-05-01').addressPrefix), 0)]"
+            },
+            "glbFrontendIP": {
+              "type": "string",
+              "value": "[cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('trustedSubnetName'), '/')[0], split(parameters('trustedSubnetName'), '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('trustedSubnetName'), '/')[0], split(parameters('trustedSubnetName'), '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('trustedSubnetName'), '/')[0], split(parameters('trustedSubnetName'), '/')[1]), '2023-05-01').addressPrefix), 3)]"
+            },
+            "primaryTrustedIP": {
+              "type": "string",
+              "value": "[cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('trustedSubnetName'), '/')[0], split(parameters('trustedSubnetName'), '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('trustedSubnetName'), '/')[0], split(parameters('trustedSubnetName'), '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('trustedSubnetName'), '/')[0], split(parameters('trustedSubnetName'), '/')[1]), '2023-05-01').addressPrefix), 4)]"
+            },
+            "secondaryTrustedIP": {
+              "type": "string",
+              "value": "[cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('trustedSubnetName'), '/')[0], split(parameters('trustedSubnetName'), '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('trustedSubnetName'), '/')[0], split(parameters('trustedSubnetName'), '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('trustedSubnetName'), '/')[0], split(parameters('trustedSubnetName'), '/')[1]), '2023-05-01').addressPrefix), 5)]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', parameters('virtualNetworkName'))]"
+      ]
+    },
+    {
+      "condition": "[variables('isGLB')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[variables('gatewayLoadBalanceName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "Location": {
+            "value": "[parameters('Location')]"
+          },
+          "lbName": {
+            "value": "[variables('gatewayLoadBalanceName')]"
+          },
+          "skuName": {
+            "value": "Gateway"
+          },
+          "frontendIPConfigurations": {
+            "value": [
+              {
+                "name": "[variables('gatewayLoadBalanceFIPConfName')]",
+                "properties": {
+                  "privateIPAllocationMethod": "Static",
+                  "privateIPAddress": "[reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.glbFrontendIP.value]",
+                  "subnet": {
+                    "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName'))), '/')[0], split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName'))), '/')[1])]"
+                  },
+                  "privateIPAddressVersion": "IPv4"
+                }
+              }
+            ]
+          },
+          "backendAddressPools": {
+            "value": [
+              {
+                "name": "[variables('gatewayLoadBalanceBAPName')]",
+                "properties": {
+                  "tunnelInterfaces": [
+                    {
+                      "port": 10800,
+                      "identifier": 800,
+                      "protocol": "VXLAN",
+                      "type": "Internal"
+                    },
+                    {
+                      "port": 10801,
+                      "identifier": 801,
+                      "protocol": "VXLAN",
+                      "type": "External"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "loadBalancingRules": {
+            "value": [
+              {
+                "name": "[variables('gatewayLoadBalancingRuleName')]",
+                "properties": {
+                  "frontendPort": 0,
+                  "backendPort": 0,
+                  "protocol": "All",
+                  "frontendIPConfiguration": {
+                    "id": "[resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', variables('gatewayLoadBalanceName'), variables('gatewayLoadBalanceFIPConfName'))]"
+                  },
+                  "disableOutboundSnat": true,
+                  "backendAddressPool": {
+                    "id": "[resourceId('Microsoft.Network/loadBalancers/backendAddressPools', variables('gatewayLoadBalanceName'), variables('gatewayLoadBalanceBAPName'))]"
+                  },
+                  "backendAddressPools": [
+                    {
+                      "id": "[resourceId('Microsoft.Network/loadBalancers/backendAddressPools', variables('gatewayLoadBalanceName'), variables('gatewayLoadBalanceBAPName'))]"
+                    }
+                  ],
+                  "probe": {
+                    "id": "[resourceId('Microsoft.Network/loadBalancers/probes', variables('gatewayLoadBalanceName'), variables('gatewayLoadBalanceProbeName'))]"
+                  }
+                }
+              }
+            ]
+          },
+          "probe": {
+            "value": [
+              {
+                "name": "[variables('gatewayLoadBalanceProbeName')]",
+                "properties": {
+                  "port": 443,
+                  "protocol": "Tcp",
+                  "intervalInSeconds": 5,
+                  "numberOfProbes": 2
+                }
+              }
+            ]
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "10254601102050051157"
+            }
+          },
+          "parameters": {
+            "lbName": {
+              "type": "string"
+            },
+            "frontendIPConfigurations": {
+              "type": "array",
+              "defaultValue": []
+            },
+            "backendAddressPools": {
+              "type": "array",
+              "defaultValue": []
+            },
+            "loadBalancingRules": {
+              "type": "array",
+              "defaultValue": []
+            },
+            "outboundRules": {
+              "type": "array",
+              "defaultValue": []
+            },
+            "inboundNatRules": {
+              "type": "array",
+              "defaultValue": []
+            },
+            "probe": {
+              "type": "array",
+              "defaultValue": []
+            },
+            "Location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]"
+            },
+            "skuName": {
+              "type": "string",
+              "defaultValue": "Standard",
+              "allowedValues": [
+                "Standard",
+                "Gateway"
+              ],
+              "metadata": {
+                "description": "Load balancer SKU: Standard, or Gateway for the Gateway Load Balancer scenario."
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Network/loadBalancers",
+              "apiVersion": "2023-05-01",
+              "name": "[parameters('lbName')]",
+              "location": "[parameters('Location')]",
+              "sku": {
+                "name": "[parameters('skuName')]",
+                "tier": "Regional"
+              },
+              "properties": {
+                "frontendIPConfigurations": "[parameters('frontendIPConfigurations')]",
+                "backendAddressPools": "[parameters('backendAddressPools')]",
+                "loadBalancingRules": "[parameters('loadBalancingRules')]",
+                "inboundNatRules": "[parameters('inboundNatRules')]",
+                "probes": "[parameters('probe')]",
+                "outboundRules": "[parameters('outboundRules')]"
+              }
+            }
+          ],
+          "outputs": {
+            "backendAddressPools": {
+              "type": "array",
+              "value": "[reference(resourceId('Microsoft.Network/loadBalancers', parameters('lbName')), '2023-05-01').backendAddressPools]"
+            },
+            "frontendIP": {
+              "type": "object",
+              "value": "[reference(resourceId('Microsoft.Network/loadBalancers', parameters('lbName')), '2023-05-01').frontendIPConfigurations[0].properties]"
+            },
+            "inboundNatRules": {
+              "type": "array",
+              "value": "[reference(resourceId('Microsoft.Network/loadBalancers', parameters('lbName')), '2023-05-01').inboundNatRules]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', 'glb-addresses')]",
+        "[resourceId('Microsoft.Resources/deployments', variables('networkSecurityGroupName'))]",
+        "[resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName'))]",
+        "[resourceId('Microsoft.Resources/deployments', parameters('virtualNetworkName'))]"
+      ]
+    },
+    {
+      "condition": "[variables('isHAPair')]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "[variables('VMOPNsenseSecondaryName')]",
@@ -956,14 +1216,17 @@
               "OpnScriptURI": "[parameters('OpnScriptURI')]",
               "OpnVersion": "[parameters('OpnVersion')]",
               "WALinuxVersion": "[parameters('WALinuxVersion')]",
-              "OpnType": "Secondary",
+              "OpnType": "[if(variables('isGLB'), 'GLB-Secondary', 'Secondary')]",
               "TrustedSubnetName": "[format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName')))]",
-              "WindowsSubnetName": "[if(parameters('DeployWindows'), format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingWindowsSubnet'), variables('windowsvmsubnetname'))), '')]",
+              "WindowsSubnetName": "[if(variables('deployWindowsVM'), format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingWindowsSubnet'), variables('windowsvmsubnetname'))), '')]",
               "publicIPAddress": "[reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value]",
               "opnSenseSecondarytrustedNicIP": "",
-              "OpnSensePasswordB64": "[variables('OpnSensePasswordB64')]"
+              "OpnSensePasswordB64": "[variables('OpnSensePasswordB64')]",
+              "LocalIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.secondaryTrustedIP.value, '')]",
+              "GLBIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.glbFrontendIP.value, '')]"
             }
           },
+          "trustedNicPrivateIP": "[if(variables('isGLB'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.secondaryTrustedIP.value), createObject('value', ''))]",
           "OPNScriptURI": {
             "value": "[parameters('OpnScriptURI')]"
           },
@@ -997,9 +1260,9 @@
           "nsgId": {
             "value": "[reference(resourceId('Microsoft.Resources/deployments', variables('networkSecurityGroupName')), '2025-04-01').outputs.nsgID.value]"
           },
-          "ExternalLoadBalancerBackendAddressPoolId": "[if(equals(parameters('scenarioOption'), 'Active-Active'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', variables('externalLoadBalanceName')), '2025-04-01').outputs.backendAddressPools.value[0].id), createObject('value', ''))]",
-          "InternalLoadBalancerBackendAddressPoolId": "[if(equals(parameters('scenarioOption'), 'Active-Active'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName')), '2025-04-01').outputs.backendAddressPools.value[0].id), createObject('value', ''))]",
-          "ExternalloadBalancerInboundNatRulesId": "[if(equals(parameters('scenarioOption'), 'Active-Active'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', variables('externalLoadBalanceName')), '2025-04-01').outputs.inboundNatRules.value[1].id), createObject('value', ''))]"
+          "ExternalLoadBalancerBackendAddressPoolId": "[if(variables('isHAPair'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', variables('externalLoadBalanceName')), '2025-04-01').outputs.backendAddressPools.value[0].id), createObject('value', ''))]",
+          "InternalLoadBalancerBackendAddressPoolId": "[if(variables('isActiveActive'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName')), '2025-04-01').outputs.backendAddressPools.value[0].id), if(variables('isGLB'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', variables('gatewayLoadBalanceName')), '2025-04-01').outputs.backendAddressPools.value[0].id), createObject('value', '')))]",
+          "ExternalloadBalancerInboundNatRulesId": "[if(variables('isHAPair'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', variables('externalLoadBalanceName')), '2025-04-01').outputs.inboundNatRules.value[1].id), createObject('value', ''))]"
         },
         "template": {
           "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
@@ -1008,7 +1271,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "13107866317707181967"
+              "templateHash": "15955398454960762138"
             }
           },
           "parameters": {
@@ -1060,6 +1323,13 @@
             "ShellScriptObj": {
               "type": "object",
               "defaultValue": {}
+            },
+            "trustedNicPrivateIP": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Static private IP of the trusted NIC. Empty (default) = dynamic. The Gateway Load Balancer scenario pins it: it is the VXLAN local endpoint and the HA sync peer."
+              }
             },
             "multiNicSupport": {
               "type": "bool"
@@ -1136,7 +1406,7 @@
                 "autoUpgradeMinorVersion": false,
                 "settings": {},
                 "protectedSettings": {
-                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('ShellScriptObj').OpnSensePasswordB64)]"
+                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"{12}''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('ShellScriptObj').OpnSensePasswordB64, if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''))))]"
                 }
               },
               "dependsOn": [
@@ -1185,7 +1455,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.49.2.45890",
-                      "templateHash": "13069493147092686467"
+                      "templateHash": "15212327101365110929"
                     }
                   },
                   "parameters": {
@@ -1218,6 +1488,13 @@
                     "Location": {
                       "type": "string",
                       "defaultValue": "[resourceGroup().location]"
+                    },
+                    "privateIPAddress": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Static private IP address. Empty (default) = dynamic."
+                      }
                     }
                   },
                   "resources": [
@@ -1238,7 +1515,8 @@
                               "subnet": {
                                 "id": "[parameters('subnetId')]"
                               },
-                              "privateIPAllocationMethod": "Dynamic",
+                              "privateIPAllocationMethod": "[if(empty(parameters('privateIPAddress')), 'Dynamic', 'Static')]",
+                              "privateIPAddress": "[if(empty(parameters('privateIPAddress')), null(), parameters('privateIPAddress'))]",
                               "publicIPAddress": "[if(equals(first(parameters('publicIPId')), '/'), createObject('id', parameters('publicIPId')), null())]",
                               "loadBalancerBackendAddressPools": "[if(equals(first(parameters('loadBalancerBackendAddressPoolId')), '/'), createArray(createObject('id', parameters('loadBalancerBackendAddressPoolId'))), null())]",
                               "loadBalancerInboundNatRules": "[if(equals(first(parameters('loadBalancerInboundNatRules')), '/'), createArray(createObject('id', parameters('loadBalancerInboundNatRules'))), null())]"
@@ -1297,6 +1575,9 @@
                   },
                   "loadBalancerBackendAddressPoolId": {
                     "value": "[parameters('InternalLoadBalancerBackendAddressPoolId')]"
+                  },
+                  "privateIPAddress": {
+                    "value": "[parameters('trustedNicPrivateIP')]"
                   }
                 },
                 "template": {
@@ -1306,7 +1587,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.49.2.45890",
-                      "templateHash": "13069493147092686467"
+                      "templateHash": "15212327101365110929"
                     }
                   },
                   "parameters": {
@@ -1339,6 +1620,13 @@
                     "Location": {
                       "type": "string",
                       "defaultValue": "[resourceGroup().location]"
+                    },
+                    "privateIPAddress": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Static private IP address. Empty (default) = dynamic."
+                      }
                     }
                   },
                   "resources": [
@@ -1359,7 +1647,8 @@
                               "subnet": {
                                 "id": "[parameters('subnetId')]"
                               },
-                              "privateIPAllocationMethod": "Dynamic",
+                              "privateIPAllocationMethod": "[if(empty(parameters('privateIPAddress')), 'Dynamic', 'Static')]",
+                              "privateIPAddress": "[if(empty(parameters('privateIPAddress')), null(), parameters('privateIPAddress'))]",
                               "publicIPAddress": "[if(equals(first(parameters('publicIPId')), '/'), createObject('id', parameters('publicIPId')), null())]",
                               "loadBalancerBackendAddressPools": "[if(equals(first(parameters('loadBalancerBackendAddressPoolId')), '/'), createArray(createObject('id', parameters('loadBalancerBackendAddressPoolId'))), null())]",
                               "loadBalancerInboundNatRules": "[if(equals(first(parameters('loadBalancerInboundNatRules')), '/'), createArray(createObject('id', parameters('loadBalancerInboundNatRules'))), null())]"
@@ -1410,6 +1699,8 @@
       "dependsOn": [
         "[resourceId('Microsoft.Resources/deployments', variables('externalLoadBalanceName'))]",
         "[subscriptionResourceId('Microsoft.Resources/deployments', format('freebsd-terms-accept-{0}', uniqueString(resourceGroup().id)))]",
+        "[resourceId('Microsoft.Resources/deployments', variables('gatewayLoadBalanceName'))]",
+        "[resourceId('Microsoft.Resources/deployments', 'glb-addresses')]",
         "[resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('networkSecurityGroupName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName'))]",
@@ -1417,7 +1708,7 @@
       ]
     },
     {
-      "condition": "[equals(parameters('scenarioOption'), 'Active-Active')]",
+      "condition": "[variables('isHAPair')]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "[variables('VMOPNsensePrimaryName')]",
@@ -1435,14 +1726,17 @@
               "OpnScriptURI": "[parameters('OpnScriptURI')]",
               "OpnVersion": "[parameters('OpnVersion')]",
               "WALinuxVersion": "[parameters('WALinuxVersion')]",
-              "OpnType": "Primary",
+              "OpnType": "[if(variables('isGLB'), 'GLB-Primary', 'Primary')]",
               "TrustedSubnetName": "[format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName')))]",
-              "WindowsSubnetName": "[if(parameters('DeployWindows'), format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingWindowsSubnet'), variables('windowsvmsubnetname'))), '')]",
+              "WindowsSubnetName": "[if(variables('deployWindowsVM'), format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingWindowsSubnet'), variables('windowsvmsubnetname'))), '')]",
               "publicIPAddress": "[reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value]",
-              "opnSenseSecondarytrustedNicIP": "[if(equals(parameters('scenarioOption'), 'Active-Active'), reference(resourceId('Microsoft.Resources/deployments', variables('VMOPNsenseSecondaryName')), '2025-04-01').outputs.trustedNicIP.value, '')]",
-              "OpnSensePasswordB64": "[variables('OpnSensePasswordB64')]"
+              "opnSenseSecondarytrustedNicIP": "[if(variables('isHAPair'), reference(resourceId('Microsoft.Resources/deployments', variables('VMOPNsenseSecondaryName')), '2025-04-01').outputs.trustedNicIP.value, '')]",
+              "OpnSensePasswordB64": "[variables('OpnSensePasswordB64')]",
+              "LocalIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.primaryTrustedIP.value, '')]",
+              "GLBIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.glbFrontendIP.value, '')]"
             }
           },
+          "trustedNicPrivateIP": "[if(variables('isGLB'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.primaryTrustedIP.value), createObject('value', ''))]",
           "OPNScriptURI": {
             "value": "[parameters('OpnScriptURI')]"
           },
@@ -1476,9 +1770,9 @@
           "nsgId": {
             "value": "[reference(resourceId('Microsoft.Resources/deployments', variables('networkSecurityGroupName')), '2025-04-01').outputs.nsgID.value]"
           },
-          "ExternalLoadBalancerBackendAddressPoolId": "[if(equals(parameters('scenarioOption'), 'Active-Active'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', variables('externalLoadBalanceName')), '2025-04-01').outputs.backendAddressPools.value[0].id), createObject('value', ''))]",
-          "InternalLoadBalancerBackendAddressPoolId": "[if(equals(parameters('scenarioOption'), 'Active-Active'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName')), '2025-04-01').outputs.backendAddressPools.value[0].id), createObject('value', ''))]",
-          "ExternalloadBalancerInboundNatRulesId": "[if(equals(parameters('scenarioOption'), 'Active-Active'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', variables('externalLoadBalanceName')), '2025-04-01').outputs.inboundNatRules.value[0].id), createObject('value', ''))]"
+          "ExternalLoadBalancerBackendAddressPoolId": "[if(variables('isHAPair'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', variables('externalLoadBalanceName')), '2025-04-01').outputs.backendAddressPools.value[0].id), createObject('value', ''))]",
+          "InternalLoadBalancerBackendAddressPoolId": "[if(variables('isActiveActive'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName')), '2025-04-01').outputs.backendAddressPools.value[0].id), if(variables('isGLB'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', variables('gatewayLoadBalanceName')), '2025-04-01').outputs.backendAddressPools.value[0].id), createObject('value', '')))]",
+          "ExternalloadBalancerInboundNatRulesId": "[if(variables('isHAPair'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', variables('externalLoadBalanceName')), '2025-04-01').outputs.inboundNatRules.value[0].id), createObject('value', ''))]"
         },
         "template": {
           "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
@@ -1487,7 +1781,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "13107866317707181967"
+              "templateHash": "15955398454960762138"
             }
           },
           "parameters": {
@@ -1539,6 +1833,13 @@
             "ShellScriptObj": {
               "type": "object",
               "defaultValue": {}
+            },
+            "trustedNicPrivateIP": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Static private IP of the trusted NIC. Empty (default) = dynamic. The Gateway Load Balancer scenario pins it: it is the VXLAN local endpoint and the HA sync peer."
+              }
             },
             "multiNicSupport": {
               "type": "bool"
@@ -1615,7 +1916,7 @@
                 "autoUpgradeMinorVersion": false,
                 "settings": {},
                 "protectedSettings": {
-                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('ShellScriptObj').OpnSensePasswordB64)]"
+                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"{12}''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('ShellScriptObj').OpnSensePasswordB64, if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''))))]"
                 }
               },
               "dependsOn": [
@@ -1664,7 +1965,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.49.2.45890",
-                      "templateHash": "13069493147092686467"
+                      "templateHash": "15212327101365110929"
                     }
                   },
                   "parameters": {
@@ -1697,6 +1998,13 @@
                     "Location": {
                       "type": "string",
                       "defaultValue": "[resourceGroup().location]"
+                    },
+                    "privateIPAddress": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Static private IP address. Empty (default) = dynamic."
+                      }
                     }
                   },
                   "resources": [
@@ -1717,7 +2025,8 @@
                               "subnet": {
                                 "id": "[parameters('subnetId')]"
                               },
-                              "privateIPAllocationMethod": "Dynamic",
+                              "privateIPAllocationMethod": "[if(empty(parameters('privateIPAddress')), 'Dynamic', 'Static')]",
+                              "privateIPAddress": "[if(empty(parameters('privateIPAddress')), null(), parameters('privateIPAddress'))]",
                               "publicIPAddress": "[if(equals(first(parameters('publicIPId')), '/'), createObject('id', parameters('publicIPId')), null())]",
                               "loadBalancerBackendAddressPools": "[if(equals(first(parameters('loadBalancerBackendAddressPoolId')), '/'), createArray(createObject('id', parameters('loadBalancerBackendAddressPoolId'))), null())]",
                               "loadBalancerInboundNatRules": "[if(equals(first(parameters('loadBalancerInboundNatRules')), '/'), createArray(createObject('id', parameters('loadBalancerInboundNatRules'))), null())]"
@@ -1776,6 +2085,9 @@
                   },
                   "loadBalancerBackendAddressPoolId": {
                     "value": "[parameters('InternalLoadBalancerBackendAddressPoolId')]"
+                  },
+                  "privateIPAddress": {
+                    "value": "[parameters('trustedNicPrivateIP')]"
                   }
                 },
                 "template": {
@@ -1785,7 +2097,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.49.2.45890",
-                      "templateHash": "13069493147092686467"
+                      "templateHash": "15212327101365110929"
                     }
                   },
                   "parameters": {
@@ -1818,6 +2130,13 @@
                     "Location": {
                       "type": "string",
                       "defaultValue": "[resourceGroup().location]"
+                    },
+                    "privateIPAddress": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Static private IP address. Empty (default) = dynamic."
+                      }
                     }
                   },
                   "resources": [
@@ -1838,7 +2157,8 @@
                               "subnet": {
                                 "id": "[parameters('subnetId')]"
                               },
-                              "privateIPAllocationMethod": "Dynamic",
+                              "privateIPAllocationMethod": "[if(empty(parameters('privateIPAddress')), 'Dynamic', 'Static')]",
+                              "privateIPAddress": "[if(empty(parameters('privateIPAddress')), null(), parameters('privateIPAddress'))]",
                               "publicIPAddress": "[if(equals(first(parameters('publicIPId')), '/'), createObject('id', parameters('publicIPId')), null())]",
                               "loadBalancerBackendAddressPools": "[if(equals(first(parameters('loadBalancerBackendAddressPoolId')), '/'), createArray(createObject('id', parameters('loadBalancerBackendAddressPoolId'))), null())]",
                               "loadBalancerInboundNatRules": "[if(equals(first(parameters('loadBalancerInboundNatRules')), '/'), createArray(createObject('id', parameters('loadBalancerInboundNatRules'))), null())]"
@@ -1889,6 +2209,8 @@
       "dependsOn": [
         "[resourceId('Microsoft.Resources/deployments', variables('externalLoadBalanceName'))]",
         "[subscriptionResourceId('Microsoft.Resources/deployments', format('freebsd-terms-accept-{0}', uniqueString(resourceGroup().id)))]",
+        "[resourceId('Microsoft.Resources/deployments', variables('gatewayLoadBalanceName'))]",
+        "[resourceId('Microsoft.Resources/deployments', 'glb-addresses')]",
         "[resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('networkSecurityGroupName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('VMOPNsenseSecondaryName'))]",
@@ -1917,7 +2239,7 @@
               "WALinuxVersion": "[parameters('WALinuxVersion')]",
               "OpnType": "TwoNics",
               "TrustedSubnetName": "[format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName')))]",
-              "WindowsSubnetName": "[if(parameters('DeployWindows'), format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingWindowsSubnet'), variables('windowsvmsubnetname'))), '')]",
+              "WindowsSubnetName": "[if(variables('deployWindowsVM'), format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingWindowsSubnet'), variables('windowsvmsubnetname'))), '')]",
               "publicIPAddress": "",
               "opnSenseSecondarytrustedNicIP": "",
               "OpnSensePasswordB64": "[variables('OpnSensePasswordB64')]"
@@ -1967,7 +2289,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "13107866317707181967"
+              "templateHash": "15955398454960762138"
             }
           },
           "parameters": {
@@ -2019,6 +2341,13 @@
             "ShellScriptObj": {
               "type": "object",
               "defaultValue": {}
+            },
+            "trustedNicPrivateIP": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Static private IP of the trusted NIC. Empty (default) = dynamic. The Gateway Load Balancer scenario pins it: it is the VXLAN local endpoint and the HA sync peer."
+              }
             },
             "multiNicSupport": {
               "type": "bool"
@@ -2095,7 +2424,7 @@
                 "autoUpgradeMinorVersion": false,
                 "settings": {},
                 "protectedSettings": {
-                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('ShellScriptObj').OpnSensePasswordB64)]"
+                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"{12}''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('ShellScriptObj').OpnSensePasswordB64, if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''))))]"
                 }
               },
               "dependsOn": [
@@ -2144,7 +2473,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.49.2.45890",
-                      "templateHash": "13069493147092686467"
+                      "templateHash": "15212327101365110929"
                     }
                   },
                   "parameters": {
@@ -2177,6 +2506,13 @@
                     "Location": {
                       "type": "string",
                       "defaultValue": "[resourceGroup().location]"
+                    },
+                    "privateIPAddress": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Static private IP address. Empty (default) = dynamic."
+                      }
                     }
                   },
                   "resources": [
@@ -2197,7 +2533,8 @@
                               "subnet": {
                                 "id": "[parameters('subnetId')]"
                               },
-                              "privateIPAllocationMethod": "Dynamic",
+                              "privateIPAllocationMethod": "[if(empty(parameters('privateIPAddress')), 'Dynamic', 'Static')]",
+                              "privateIPAddress": "[if(empty(parameters('privateIPAddress')), null(), parameters('privateIPAddress'))]",
                               "publicIPAddress": "[if(equals(first(parameters('publicIPId')), '/'), createObject('id', parameters('publicIPId')), null())]",
                               "loadBalancerBackendAddressPools": "[if(equals(first(parameters('loadBalancerBackendAddressPoolId')), '/'), createArray(createObject('id', parameters('loadBalancerBackendAddressPoolId'))), null())]",
                               "loadBalancerInboundNatRules": "[if(equals(first(parameters('loadBalancerInboundNatRules')), '/'), createArray(createObject('id', parameters('loadBalancerInboundNatRules'))), null())]"
@@ -2256,6 +2593,9 @@
                   },
                   "loadBalancerBackendAddressPoolId": {
                     "value": "[parameters('InternalLoadBalancerBackendAddressPoolId')]"
+                  },
+                  "privateIPAddress": {
+                    "value": "[parameters('trustedNicPrivateIP')]"
                   }
                 },
                 "template": {
@@ -2265,7 +2605,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.49.2.45890",
-                      "templateHash": "13069493147092686467"
+                      "templateHash": "15212327101365110929"
                     }
                   },
                   "parameters": {
@@ -2298,6 +2638,13 @@
                     "Location": {
                       "type": "string",
                       "defaultValue": "[resourceGroup().location]"
+                    },
+                    "privateIPAddress": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Static private IP address. Empty (default) = dynamic."
+                      }
                     }
                   },
                   "resources": [
@@ -2318,7 +2665,8 @@
                               "subnet": {
                                 "id": "[parameters('subnetId')]"
                               },
-                              "privateIPAllocationMethod": "Dynamic",
+                              "privateIPAllocationMethod": "[if(empty(parameters('privateIPAddress')), 'Dynamic', 'Static')]",
+                              "privateIPAddress": "[if(empty(parameters('privateIPAddress')), null(), parameters('privateIPAddress'))]",
                               "publicIPAddress": "[if(equals(first(parameters('publicIPId')), '/'), createObject('id', parameters('publicIPId')), null())]",
                               "loadBalancerBackendAddressPools": "[if(equals(first(parameters('loadBalancerBackendAddressPoolId')), '/'), createArray(createObject('id', parameters('loadBalancerBackendAddressPoolId'))), null())]",
                               "loadBalancerInboundNatRules": "[if(equals(first(parameters('loadBalancerInboundNatRules')), '/'), createArray(createObject('id', parameters('loadBalancerInboundNatRules'))), null())]"
@@ -2374,7 +2722,7 @@
       ]
     },
     {
-      "condition": "[parameters('DeployWindows')]",
+      "condition": "[variables('deployWindowsVM')]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "[variables('winvmnetworkSecurityGroupName')]",
@@ -2470,7 +2818,7 @@
       ]
     },
     {
-      "condition": "[parameters('DeployWindows')]",
+      "condition": "[variables('deployWindowsVM')]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "[variables('winvmpublicipName')]",
@@ -2552,7 +2900,7 @@
       ]
     },
     {
-      "condition": "[parameters('DeployWindows')]",
+      "condition": "[variables('deployWindowsVM')]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "[variables('winvmroutetablename')]",
@@ -2611,7 +2959,7 @@
       ]
     },
     {
-      "condition": "[parameters('DeployWindows')]",
+      "condition": "[variables('deployWindowsVM')]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "[format('{0}-default', variables('winvmroutetablename'))]",
@@ -2673,7 +3021,7 @@
       ]
     },
     {
-      "condition": "[parameters('DeployWindows')]",
+      "condition": "[variables('deployWindowsVM')]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "[variables('winvmName')]",
@@ -2715,7 +3063,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "1760002418202362048"
+              "templateHash": "6971714597324701966"
             }
           },
           "parameters": {
@@ -2830,7 +3178,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.49.2.45890",
-                      "templateHash": "13069493147092686467"
+                      "templateHash": "15212327101365110929"
                     }
                   },
                   "parameters": {
@@ -2863,6 +3211,13 @@
                     "Location": {
                       "type": "string",
                       "defaultValue": "[resourceGroup().location]"
+                    },
+                    "privateIPAddress": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Static private IP address. Empty (default) = dynamic."
+                      }
                     }
                   },
                   "resources": [
@@ -2883,7 +3238,8 @@
                               "subnet": {
                                 "id": "[parameters('subnetId')]"
                               },
-                              "privateIPAllocationMethod": "Dynamic",
+                              "privateIPAllocationMethod": "[if(empty(parameters('privateIPAddress')), 'Dynamic', 'Static')]",
+                              "privateIPAddress": "[if(empty(parameters('privateIPAddress')), null(), parameters('privateIPAddress'))]",
                               "publicIPAddress": "[if(equals(first(parameters('publicIPId')), '/'), createObject('id', parameters('publicIPId')), null())]",
                               "loadBalancerBackendAddressPools": "[if(equals(first(parameters('loadBalancerBackendAddressPoolId')), '/'), createArray(createObject('id', parameters('loadBalancerBackendAddressPoolId'))), null())]",
                               "loadBalancerInboundNatRules": "[if(equals(first(parameters('loadBalancerInboundNatRules')), '/'), createArray(createObject('id', parameters('loadBalancerInboundNatRules'))), null())]"
@@ -2939,11 +3295,25 @@
     },
     "opnSenseWebGuiUrls": {
       "type": "array",
-      "value": "[if(equals(parameters('scenarioOption'), 'Active-Active'), createArray(format('https://{0}:50443', reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value), format('https://{0}:50444', reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value)), createArray(format('https://{0}', reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value)))]"
+      "value": "[if(variables('isHAPair'), createArray(format('https://{0}:50443', reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value), format('https://{0}:50444', reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value)), createArray(format('https://{0}', reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value)))]"
     },
     "trustedNextHopIP": {
       "type": "string",
-      "value": "[if(equals(parameters('scenarioOption'), 'Active-Active'), reference(resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName')), '2025-04-01').outputs.frontendIP.value.privateIPAddress, reference(resourceId('Microsoft.Resources/deployments', format('{0}-TwoNics', parameters('virtualMachineName'))), '2025-04-01').outputs.trustedNicIP.value)]"
+      "value": "[if(variables('isActiveActive'), reference(resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName')), '2025-04-01').outputs.frontendIP.value.privateIPAddress, if(equals(parameters('scenarioOption'), 'TwoNics'), reference(resourceId('Microsoft.Resources/deployments', format('{0}-TwoNics', parameters('virtualMachineName'))), '2025-04-01').outputs.trustedNicIP.value, ''))]"
+    },
+    "gatewayLoadBalancerFrontendId": {
+      "type": "string",
+      "metadata": {
+        "description": "GatewayLoadBalancer only: frontend IP configuration ID to chain a consumer Standard LB frontend or VM public IP to (az network lb frontend-ip update --gateway-lb <id>)."
+      },
+      "value": "[if(variables('isGLB'), resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', variables('gatewayLoadBalanceName'), variables('gatewayLoadBalanceFIPConfName')), '')]"
+    },
+    "gatewayLoadBalancerFrontendIP": {
+      "type": "string",
+      "metadata": {
+        "description": "GatewayLoadBalancer only: GLB frontend IP (VXLAN remote endpoint of both NVAs)."
+      },
+      "value": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.glbFrontendIP.value, '')]"
     }
   }
 }

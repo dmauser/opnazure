@@ -6,12 +6,18 @@ param outboundRules array = []
 param inboundNatRules array = []
 param probe array = []
 param Location string = resourceGroup().location
+@sys.description('Load balancer SKU: Standard, or Gateway for the Gateway Load Balancer scenario.')
+@allowed([
+  'Standard'
+  'Gateway'
+])
+param skuName string = 'Standard'
 
 resource lb 'Microsoft.Network/loadBalancers@2023-05-01' = {
   name: lbName
   location: Location
   sku: {
-    name: 'Standard'
+    name: skuName
     tier: 'Regional'
   }
   properties:{

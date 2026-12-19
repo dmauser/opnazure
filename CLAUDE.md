@@ -6,9 +6,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Azure IaC (Bicep) that deploys an OPNsense firewall by creating a FreeBSD 15.1 marketplace VM (`freebsd:freebsd-15_1:15_1-release-amd64-gen2-zfs`) and converting it in place with `opnsense-bootstrap` via a Custom Script Extension. End users deploy through the README's "Deploy to Azure" button, which loads `ARM/main.json` plus the portal wizard `bicep/uiFormDefinition.json` from the `master` branch on GitHub.
 
-Two scenarios, selected by `scenarioOption`:
+Three scenarios, selected by `scenarioOption`:
 - **TwoNics** – one OPNsense VM, untrusted NIC (with public IP) + trusted NIC.
 - **Active-Active** – Primary + Secondary VMs behind a Standard external LB (floating-IP rule, outbound SNAT rule, inbound NAT 50443→443 Primary / 50444→443 Secondary for WebGUI) and an internal HA-ports LB in the trusted subnet. OPNsense CARP/pfsync/XMLRPC sync is preconfigured between the two.
+- **GatewayLoadBalancer** – the same Primary/Secondary pair and external LB (NAT 50443/50444 + outbound SNAT, no LB rule), but the trusted NICs are in a **Gateway SKU** LB (`Gateway-LoadBalance`) instead of the ILB: static frontend at `cidrHost(trusted,3)` (.4), NVAs at `cidrHost(trusted,4/5)` (.5 Primary / .6 Secondary, static NIC IPs, computed in `modules/vnet/glb-addresses.bicep` so a new VNet exists first). Tunnel interfaces Internal VNI 800/UDP 10800 and External VNI 801/UDP 10801. On the NVA: `vxlan0`=glbint (800), `vxlan1`=glbext (801), bridged in `bridge0`; pf filters on the bridge members, default deny. NICs MTU 4000, vxlan/bridge 1500 (boot hook `25-glb-vxlan`). Consumers chain their LB frontend to output `gatewayLoadBalancerFrontendId`. `DeployWindows` is ignored. Ported from dmauser/azure-gateway-lb.
 
 Both support new or existing VNet (`existingvirtualNetwork` = `new`|`existing`) and an optional Windows 11 management VM in its own subnet, with a UDR sending `0.0.0.0/0` to the trusted NIC (TwoNics) or ILB frontend IP (Active-Active).
 
@@ -58,23 +59,25 @@ Debugging a failed deployment: `az vm boot-diagnostics get-boot-log -g <rg> -n <
 
 1. `bicep/main.bicep` creates NSG, VNet (if new), public IP, LBs (Active-Active only), then calls `modules/VM/opnsense.bicep` once (TwoNics) or twice (Secondary first, so its trusted NIC IP can be passed to Primary as the HA sync peer).
 2. `modules/VM/opnsense.bicep` builds the CustomScript `commandToExecute` (in `protectedSettings`; it fetches `${OpnScriptURI}${ShellScriptName}` and runs it) from `ShellScriptObj`. It resolves subnet prefixes itself by looking up the subnets as `existing` resources (handles both `addressPrefix` and `addressPrefixes`). Positional args passed to the script:
-   `<OpnScriptURI> <OpnVersion> <WALinuxVersion> <Primary|Secondary|TwoNics> <TrustedGatewayIP> <WindowsSubnetPrefix|1.1.1.1/32> <ELB public IP> <Secondary trusted IP> <base64 password>`
+   `<OpnScriptURI> <OpnVersion> <WALinuxVersion> <Primary|Secondary|TwoNics|GLB-Primary|GLB-Secondary> <TrustedGatewayIP> <WindowsSubnetPrefix|1.1.1.1/32> <ELB public IP> <Secondary trusted IP> <base64 password> [<local trusted IP> <GLB frontend IP>]`
+   Arguments 10–11 are appended only for the GLB roles (`ShellScriptObj.LocalIP`/`GLBIP`), so the command line of the other scenarios is unchanged.
    The trusted gateway is computed in Bicep with `cidrHost(prefix, 0)`; the script still accepts a subnet prefix there (older templates) and derives the gateway itself.
    Changing argument order requires updating both this module and `scripts/configureopnsense.sh`.
 3. On the VM, `scripts/configureopnsense.sh` fetches its other assets **from `OpnScriptURI` over HTTP**, not from the template package. That URI defaults to the `master` branch on GitHub, so script/config changes only take effect once on `master` or when `OpnScriptURI` is pointed at another branch (the deployment-checker workflows rewrite `master` → the PR head branch or the branch the workflow was run on).
 4. The script exits non-zero (failing the extension and the deployment) on a failed download, a SHA-256 mismatch of a pinned upstream file (`opnsense-bootstrap.sh.in` at `BOOTSTRAP_COMMIT`, the WALinuxAgent tarball per `walinux_sha256()`; updating them is in the new-opnsense-release skill), a missing role argument, a placeholder left unreplaced, or when `opnsense-version` is missing after the bootstrap. It picks a config template, `sed`-replaces placeholders, copies it to `/usr/local/etc/config.xml`, then runs a patched `opnsense-bootstrap.sh` (`set -e` disabled, `reboot` → `shutdown -r +1`), installs WALinuxAgent from source, `bash` and `os-frr`, and adds Azure-specific fixes.
 
 ### Config XML templates (`scripts/`)
-`config.xml` (TwoNics), `config-active-active-primary.xml`, `config-active-active-secondary.xml` are full OPNsense configs with placeholders:
+`config.xml` (TwoNics), `config-active-active-primary.xml`, `config-active-active-secondary.xml`, `glb-config-active-active-primary.xml`, `glb-config-active-active-secondary.xml` are full OPNsense configs with placeholders:
 - `yyy.yyy.yyy.yyy` – trusted subnet gateway (Azure's first host, `.1` for a /24)
 - `zzz.zzz.zzz.zzz` – Windows VM subnet (alias content)
 - `www.www.www.www` – external LB public IP (VIP for floating rules)
 - `xxx.xxx.xxx.xxx` – Secondary's trusted IP (Primary only: `synchronizetoip`, `pfsyncpeerip`)
+- `lll.lll.lll.lll` / `rrr.rrr.rrr.rrr` – GLB configs only: VXLAN local (own trusted IP) and remote (GLB frontend) endpoints
 - root password hash `$2b$10$YRVo...` (= `opnsense`) and the Primary's HA sync `<password>opnsense</password>` – replaced when a custom `OpnSensePassword` is given.
 
-Changes to firewall rules, interfaces, or HA settings usually need to be made consistently in all three XML files.
+Changes to firewall rules, interfaces, or HA settings usually need to be made consistently in the three non-GLB XML files (and the two GLB ones where relevant).
 
-`LAN_GW` is defined in the `<OPNsense><Gateways>` model (not the legacy `<gateways>` section) with the fixed UUID `5b142ae1-9ba0-4bfb-965b-297850755fa0`, which the base64 `<dashboard>` Gateways widget references. A legacy entry is migrated with a random UUID and the widget then only shows `WAN_DHCP`.
+In all five XMLs, `LAN_GW` is defined in the `<OPNsense><Gateways>` model (not the legacy `<gateways>` section) with the fixed UUID `5b142ae1-9ba0-4bfb-965b-297850755fa0`, which the base64 `<dashboard>` Gateways widget references. A legacy entry is migrated with a random UUID and the widget then only shows `WAN_DHCP`. Architecture diagrams are `images/*.drawio` (uncompressed draw.io XML) with PNG exports next to them; the README links each to app.diagrams.net.
 
 ### Azure-specific OPNsense quirks (in configureopnsense.sh)
 - Static ARP entry for `168.63.129.16` and a boot hook deleting its host route – required for LB health probes and waagent/platform reachability.
