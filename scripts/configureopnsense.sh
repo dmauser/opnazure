@@ -15,6 +15,7 @@
 #   - tar without -v flag to reduce cloud-init log noise
 #   - WebGUI hook written via heredoc instead of fragile echo chains
 #   - Static ARP rc.conf entries written as a single block
+#   - Upstream downloads (opnsense-bootstrap, WALinuxAgent) pinned and SHA-256 checked
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 # $1 = OPNScriptURI      Base URI for fetching config/scripts
@@ -58,6 +59,31 @@ die() {
 # Download a file or abort
 fetch_or_die() {
     fetch -q "$1" || die "Failed to download $1"
+}
+
+# ── Pinned upstream downloads ─────────────────────────────────────────────────
+# Files from other projects are pinned to an exact commit or release and checked
+# against a SHA-256, so an upstream change (or a tampered download) fails the
+# deployment instead of silently changing what runs as root. Files from
+# OPN_SCRIPT_URI come from the same place as this script and are not hashed.
+# To update: see .claude/skills/new-opnsense-release/SKILL.md ("Pinned downloads").
+BOOTSTRAP_COMMIT="68f95e9a4e00b3660d24255ad67ebe76bf2228ae"   # opnsense/update, 2026-12-15
+BOOTSTRAP_SHA256="4084c4e03e82c22045ea6ef45088116eb4eda83192131a3f136e9c3dadf38f9e"
+BOOTSTRAP_URL="https://raw.githubusercontent.com/opnsense/update/${BOOTSTRAP_COMMIT}/src/bootstrap/opnsense-bootstrap.sh.in"
+
+# SHA-256 of the GitHub source archive per WALinuxAgent release tag.
+walinux_sha256() {
+    case "$1" in
+        2.15.0.1) echo "f405cb90179dbe582a1c71a36af8016072c0defeb969aeee7861d5aab10499d8" ;;
+        *) echo "" ;;
+    esac
+}
+
+# Abort unless file $1 has SHA-256 $2
+verify_sha256() {
+    _actual=$(sha256 -q "$1" 2>/dev/null) || die "Cannot compute the SHA-256 of $1"
+    [ "$_actual" = "$2" ] || die "Checksum mismatch for $1: expected $2, got ${_actual}"
+    log "Checksum OK: $1"
 }
 
 # Backward compatibility: older templates pass the trusted subnet prefix
@@ -229,7 +255,8 @@ fi
 
 # ── OPNsense Bootstrap ────────────────────────────────────────────────────────
 log "Downloading OPNsense bootstrap script..."
-fetch_or_die https://raw.githubusercontent.com/opnsense/update/master/src/bootstrap/opnsense-bootstrap.sh.in
+fetch_or_die "$BOOTSTRAP_URL"
+verify_sha256 opnsense-bootstrap.sh.in "$BOOTSTRAP_SHA256"
 
 log "Enabling root SSH login..."
 sed -i "" 's/#PermitRootLogin no/PermitRootLogin yes/' /etc/ssh/sshd_config
@@ -251,6 +278,12 @@ log "Installed: $(/usr/local/sbin/opnsense-version)"
 # ── Azure WALinuxAgent ────────────────────────────────────────────────────────
 log "Installing WALinuxAgent v${WA_LINUX_VERSION}..."
 fetch_or_die "https://github.com/Azure/WALinuxAgent/archive/refs/tags/v${WA_LINUX_VERSION}.tar.gz"
+WA_SHA256=$(walinux_sha256 "$WA_LINUX_VERSION")
+if [ -n "$WA_SHA256" ]; then
+    verify_sha256 "v${WA_LINUX_VERSION}.tar.gz" "$WA_SHA256"
+else
+    log "WARNING: no pinned checksum for WALinuxAgent ${WA_LINUX_VERSION}; installing it unverified."
+fi
 tar -xzf "v${WA_LINUX_VERSION}.tar.gz" || die "Failed to extract WALinuxAgent."
 cd "WALinuxAgent-${WA_LINUX_VERSION}/" || die "WALinuxAgent source folder not found."
 python3 setup.py install --register-service --lnx-distro=freebsd --force

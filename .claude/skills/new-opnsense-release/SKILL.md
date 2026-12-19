@@ -19,6 +19,23 @@ first.
 3. Also check the latest WALinuxAgent release (<https://github.com/Azure/WALinuxAgent/releases>)
    for `WALinuxVersion`; only change it on purpose, as it is built from source on the VM.
 
+### Pinned downloads
+
+`scripts/configureopnsense.sh` pins the files it downloads from other projects and checks
+their SHA-256 (a mismatch fails the deployment):
+
+- `BOOTSTRAP_COMMIT` / `BOOTSTRAP_SHA256`: `src/bootstrap/opnsense-bootstrap.sh.in` from
+  `opnsense/update`. Move the pin when a new series needs a newer bootstrap, or the test
+  deployment fails at the bootstrap. Latest commit touching the file:
+  `gh api "repos/opnsense/update/commits?path=src/bootstrap/opnsense-bootstrap.sh.in&per_page=1" --jq '.[0].sha'`
+- `walinux_sha256()`: one line per WALinuxAgent tag. Add the new version's hash when changing
+  `WALinuxVersion` (an unknown version installs with a warning, unverified).
+
+Hash: `curl -fsSL <url> | sha256sum` (bootstrap URL with the commit,
+`https://github.com/Azure/WALinuxAgent/archive/refs/tags/v<version>.tar.gz`). Check that the
+script's `sed` patches (`set -e`, `reboot`) still match the new bootstrap, then run a test
+deployment.
+
 ## 2. Pick the FreeBSD image
 
 opnsense-bootstrap only installs a series on the **same FreeBSD major version** it is built on.

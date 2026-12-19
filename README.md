@@ -123,7 +123,7 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
 
 **Active-Active details:** OPNsense answers the load balancers' health probes (TCP 443), the external load balancer's public IP is configured as a virtual IP for floating-IP rules, and the external load balancer has an example floating-IP rule for TCP 3389 plus an outbound SNAT rule for both firewalls.
 
-**How it is installed:** after the VM is created, a Custom Script extension downloads [`scripts/configureopnsense.sh`](scripts/configureopnsense.sh), which writes the OPNsense configuration, runs opnsense-bootstrap and installs the Azure Linux Agent. The deployment finishes when the script is done; the VM reboots into OPNsense about a minute later.
+**How it is installed:** after the VM is created, a Custom Script extension downloads [`scripts/configureopnsense.sh`](scripts/configureopnsense.sh), which writes the OPNsense configuration, runs opnsense-bootstrap and installs the Azure Linux Agent. The opnsense-bootstrap script and the Azure Linux Agent source are pinned to a tested version and checked against a SHA-256 before they run; OPNsense packages are verified by `pkg` with the OPNsense signing keys. The deployment finishes when the script is done; the VM reboots into OPNsense about a minute later.
 
 ## Parameters
 
@@ -146,7 +146,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `DeployWindowsSubnet` | `10.0.2.0/24` | Windows VM subnet prefix (new VNet) |
 | `existingWindowsSubnet` | | Windows VM subnet name (existing VNet) |
 | `OpnScriptURI` | `master` branch `scripts/` URL | Where the VM downloads the setup script and config files. Must end with `/` |
-| `WALinuxVersion` | `2.15.0.1` | Azure Linux Agent version installed on OPNsense |
+| `WALinuxVersion` | `2.15.0.1` | Azure Linux Agent version installed on OPNsense. Versions without a pinned checksum in the script install unverified, with a warning in the log |
 
 **Outputs**
 
@@ -177,6 +177,7 @@ If the custom password cannot be applied during installation, the script keeps `
 | `MarketplacePurchaseEligibilityFailed` or other image-terms errors | The FreeBSD terms are not accepted in the subscription. Keep `AcceptFreeBSDTerms=true` or [accept them manually](#prerequisites). |
 | Authorization errors on `freebsd-terms-*` deployments | No subscription-scope rights. Set `AcceptFreeBSDTerms=false` and have the terms accepted by someone who has them. |
 | Custom Script extension failed | The setup script stops on a failed download, a missing argument, a leftover placeholder or a failed bootstrap. Read its message (below). |
+| Extension fails with `Checksum mismatch` | An upstream file changed at its pinned version (rare; GitHub regenerated an archive, or a tampered download). Open an [issue](https://github.com/dmauser/opnazure/issues); don't remove the check. |
 | Extension fails with `No module named 'imp'` | The FreeBSD image ships Python 3.12 or newer, which the extension can't run on. See [Custom Script extension broken](#custom-script-extension-broken). |
 | WebGUI not answering right after the deployment | The VM reboots into OPNsense about a minute after the deployment ends. Wait a few minutes. |
 
@@ -263,6 +264,7 @@ The Deployment Checkers use the scripts from the branch they run on. All workflo
 
 - **OPNsense 26.7** is the default, installed on **FreeBSD 15.1** (publisher `freebsd`). Windows management VM updated to Windows 11 25H2.
 - New `ManagementSourceIP` parameter restricts the WebGUI, SSH and the Windows VM's RDP to your IP.
+- The opnsense-bootstrap script and the Azure Linux Agent source are pinned to tested versions and SHA-256 checked before they run.
 - New `OpnSensePassword` parameter sets the root password (and the HA sync password in Active-Active) at deployment time.
 - The deployment can accept the FreeBSD image terms itself (`AcceptFreeBSDTerms`, on by default).
 - Fixed: script arguments could shift when an optional value was empty, so TwoNics and the Active-Active Secondary always kept the default password.
