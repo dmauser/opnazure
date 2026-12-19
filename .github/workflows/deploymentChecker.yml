@@ -1,0 +1,71 @@
+name: Deployment Checker
+# Manual end-to-end test of the branch it is run on: deploys bicep/main.bicep with
+# the VM downloading that branch's scripts/, for the chosen scenarios and VNet
+# modes (all of them by default), logs in to every firewall, checks the Gateway
+# Load Balancer, and deletes everything. Each combination is one job of
+# deployment-test.yml.
+#
+# Prerequisites: AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID secrets
+# (Entra app with GitHub OIDC federated credentials for master, dev and pull
+# requests, Contributor on the subscription) and up to 16 B-series vCPUs in eastus
+# (at most 4 jobs at a time).
+#
+# GitHub only lists a manually started workflow once it exists on master; run it
+# on another branch with: gh workflow run deploymentChecker.yml --ref <branch>
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Scenario
+        type: choice
+        options: [all, TwoNics, Active-Active, GatewayLoadBalancer]
+        default: all
+      vnet:
+        description: VNet
+        type: choice
+        options: [both, new, existing]
+        default: both
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      scenarios: ${{ steps.m.outputs.scenarios }}
+      vnets: ${{ steps.m.outputs.vnets }}
+    steps:
+      - id: m
+        env:
+          SCENARIO: ${{ inputs.scenario || 'all' }}
+          VNET: ${{ inputs.vnet || 'both' }}
+        run: |
+          if [ "$SCENARIO" = all ]; then s='["TwoNics","Active-Active","GatewayLoadBalancer"]'; else s="[\"$SCENARIO\"]"; fi
+          if [ "$VNET" = both ]; then v='["new","existing"]'; else v="[\"$VNET\"]"; fi
+          echo "scenarios=$s" >> "$GITHUB_OUTPUT"
+          echo "vnets=$v" >> "$GITHUB_OUTPUT"
+          echo "Testing $s x $v with the scripts of ${{ github.head_ref || github.ref_name }}" >> "$GITHUB_STEP_SUMMARY"
+
+  test:
+    name: ${{ matrix.scenario }} (${{ matrix.vnet }} VNet)
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        scenario: ${{ fromJSON(needs.plan.outputs.scenarios) }}
+        vnet: ${{ fromJSON(needs.plan.outputs.vnets) }}
+    uses: ./.github/workflows/deployment-test.yml
+    with:
+      scenario: ${{ matrix.scenario }}
+      vnet: ${{ matrix.vnet }}
+      template: bicep/main.bicep
+      parameters: bicep/main.parameters.json
+      script-ref: ${{ github.head_ref || github.ref_name }}
+      rg-prefix: opnazure-check
+      purpose-tag: opnazure-ci-test
+    secrets: inherit

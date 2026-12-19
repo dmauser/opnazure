@@ -1,11 +1,13 @@
 """Wait for an OPNsense WebGUI and check that root can log in.
 
-Usage: python3 check_webgui.py <password> <url> [<url> ...]
+Usage: python3 check_webgui.py [--reject-default] <password> <url> [<url> ...]
 
 The VM reboots into OPNsense about a minute after the deployment finishes, and the
 WebGUI can answer briefly before that reboot. So each URL must accept the login
-twice, STABLE_WAIT seconds apart, within TIMEOUT seconds. Exit 0 when every URL
-passes, 1 otherwise. Never prints the password.
+twice, STABLE_WAIT seconds apart, within TIMEOUT seconds. With --reject-default
+(and a password other than 'opnsense'), each URL must then also reject the
+default password 'opnsense'. Exit 0 when every URL passes, 1 otherwise. Never
+prints the password.
 """
 import http.cookiejar
 import re
@@ -57,14 +59,24 @@ def check(url, password):
 
 
 def main():
-    password, urls = sys.argv[1], [u.rstrip('/') + '/' for u in sys.argv[2:]]
-    failed = [u for u in urls if not check(u, password)]
+    args = sys.argv[1:]
+    reject_default = '--reject-default' in args
+    args = [a for a in args if a != '--reject-default']
+    password, urls = args[0], [u.rstrip('/') + '/' for u in args[1:]]
+    rc = 0
     for u in urls:
-        if u in failed:
+        if not check(u, password):
             print(f'::error::{u}: no stable root login within {TIMEOUT // 60} minutes')
-        else:
-            print(f'OK {u}: root login works')
-    sys.exit(1 if failed else 0)
+            rc = 1
+            continue
+        print(f'OK {u}: root login works')
+        if reject_default and password != 'opnsense':
+            if login(u, 'opnsense') == 'rejected':
+                print(f'OK {u}: default password rejected')
+            else:
+                print(f"::error::{u}: the default password 'opnsense' is not rejected")
+                rc = 1
+    sys.exit(rc)
 
 
 if __name__ == '__main__':
