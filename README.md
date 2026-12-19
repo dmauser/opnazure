@@ -177,6 +177,7 @@ If the custom password cannot be applied during installation, the script keeps `
 | `MarketplacePurchaseEligibilityFailed` or other image-terms errors | The FreeBSD terms are not accepted in the subscription. Keep `AcceptFreeBSDTerms=true` or [accept them manually](#prerequisites). |
 | Authorization errors on `freebsd-terms-*` deployments | No subscription-scope rights. Set `AcceptFreeBSDTerms=false` and have the terms accepted by someone who has them. |
 | Custom Script extension failed | The setup script stops on a failed download, a missing argument, a leftover placeholder or a failed bootstrap. Read its message (below). |
+| Extension fails with `No module named 'imp'` | The FreeBSD image ships Python 3.12 or newer, which the extension can't run on. See [Custom Script extension broken](#custom-script-extension-broken). |
 | WebGUI not answering right after the deployment | The VM reboots into OPNsense about a minute after the deployment ends. Wait a few minutes. |
 
 ```bash
@@ -187,10 +188,35 @@ az vm get-instance-view -g opnsense-rg -n <vm name> --query "instanceView.extens
 az vm boot-diagnostics get-boot-log -g opnsense-rg -n <vm name>
 ```
 
+### Custom Script extension broken
+
+The template always deploys the `latest` version of the FreeBSD 15.1 image. If a new image version ships Python 3.12 or newer, the Custom Script extension fails before the setup script runs (`ModuleNotFoundError: No module named 'imp'`) and every deployment fails. The weekly deployment test then opens an issue labeled `weekly-test-failure` that says so; check the [issues](https://github.com/dmauser/opnazure/issues?q=label%3Aweekly-test-failure) first.
+
+**Workaround: run the setup script by hand.** A failed deployment leaves the FreeBSD VMs in place, so you can install OPNsense on them over SSH:
+
+1. Deploy as usual, adding `TempPassword='<a password you choose>'`. This is the password of the temporary `azureuser` account (normally random).
+2. SSH to each FreeBSD VM as `azureuser` with that password. TwoNics: the firewall's public IP. Active-Active: the firewalls have no public IP of their own, so connect from a VM in the VNet (for example the Windows VM).
+3. Run the script as root with the same arguments the extension would pass:
+
+   ```sh
+   URI=https://raw.githubusercontent.com/dmauser/opnazure/master/scripts/
+   PW_B64=$(printf '%s' '<your OpnSensePassword>' | openssl base64 -A)
+   fetch -q "${URI}configureopnsense.sh"
+   # TwoNics. <trusted gateway> is the trusted subnet's first host, e.g. 10.0.1.1.
+   # <windows subnet> is the Windows VM subnet prefix, or 1.1.1.1/32 without one.
+   sudo sh configureopnsense.sh "$URI" "26.7" "2.15.0.1" "TwoNics" "<trusted gateway>" "<windows subnet>" "" "" "$PW_B64"
+   ```
+
+   For Active-Active, run it on the Secondary first with role `Secondary` (arguments 7 and 8 empty), then on the Primary with role `Primary`, the external load balancer's public IP as argument 7 and the Secondary's trusted NIC IP as argument 8.
+
+4. The VM reboots into OPNsense about a minute after the script ends.
+
+**Maintainers:** pin the last working image version in `bicep/modules/VM/opnsense.bicep` (`version: 'latest'`; list versions with `az vm image list --publisher freebsd --offer freebsd-15_1 --sku 15_1-release-amd64-gen2-zfs --all`), or move to an image that still ships Python 3.11, until Microsoft fixes the extension.
+
 ### Known limitations
 
 - **OPNsense 26.7 or later only.** opnsense-bootstrap only installs an OPNsense series on the FreeBSD major version it is built on. 26.7 is built on FreeBSD 15; 26.1 and older (FreeBSD 14) can't be deployed with current Azure images.
-- **Custom Script extension 1.x.** FreeBSD only supports the legacy `CustomScriptForLinux` 1.x extension, which does not run on Python 3.12 or later. FreeBSD 15.1 ships Python 3.11, so this works today; a future image with a newer Python will break deployments until Microsoft updates the extension.
+- **Custom Script extension 1.x.** FreeBSD only supports the legacy `CustomScriptForLinux` 1.x extension, which does not run on Python 3.12 or later. FreeBSD 15.1 ships Python 3.11, so this works today; a future image with a newer Python will break deployments until Microsoft updates the extension. The weekly test watches for this; see [Custom Script extension broken](#custom-script-extension-broken).
 - The Azure Linux Agent is built from source (`WALinuxVersion`) because OPNsense does not ship it.
 
 ## Development
