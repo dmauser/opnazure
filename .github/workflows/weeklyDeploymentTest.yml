@@ -12,6 +12,12 @@ name: Weekly Deployment Test
 # - vCPU quota for 12 B-series vCPUs in the test region (the 4 jobs run in parallel).
 #
 # GitHub runs scheduled workflows only from the default branch (master).
+#
+# Early warning: every run records the FreeBSD image version it deployed in the
+# run summary. When a run fails, the open-issue job opens (or comments on) an
+# issue labeled weekly-test-failure. If the Custom Script extension 1.x failed
+# because the image's Python no longer has the imp module (Python 3.12+), the
+# issue says so: see "Custom Script extension broken" in the README.
 
 on:
   schedule:
@@ -95,15 +101,38 @@ jobs:
                DeployWindows=false "${EXTRA[@]}" \
             --query properties.provisioningState -o tsv
 
+      - name: Record the FreeBSD image version
+        if: always()
+        run: |
+          for vm in $(az vm list -g "$RG" --query "[].name" -o tsv); do
+            ver=$(az vm show -g "$RG" -n "$vm" --query "join(':', [storageProfile.imageReference.offer, storageProfile.imageReference.sku, storageProfile.imageReference.exactVersion])" -o tsv)
+            echo "- ${{ matrix.scenario }} (${{ matrix.vnet }} VNet), $vm: \`$ver\`" >> "$GITHUB_STEP_SUMMARY"
+          done
+
       - name: Show extension output on failure
         if: failure()
         run: |
+          mkdir -p failure
+          out="failure/${{ matrix.scenario }}-${{ matrix.vnet }}.txt"
+          echo "## ${{ matrix.scenario }} (${{ matrix.vnet }} VNet)" > "$out"
           for vm in $(az vm list -g "$RG" --query "[].name" -o tsv); do
-            echo "::group::$vm"
-            az vm get-instance-view -g "$RG" -n "$vm" \
-              --query "instanceView.extensions[0].statuses[0].message" -o tsv || true
-            echo "::endgroup::"
+            msg=$(az vm get-instance-view -g "$RG" -n "$vm" \
+              --query "instanceView.extensions[0].statuses[0].message" -o tsv 2>/dev/null || true)
+            echo "::group::$vm"; echo "$msg"; echo "::endgroup::"
+            printf '%s: %s\n' "$vm" "$(echo "$msg" | tail -c 1500)" >> "$out"
+            if echo "$msg" | grep -q "No module named 'imp'"; then
+              echo "::error title=Custom Script extension broken::$vm: the extension needs Python < 3.12 and the FreeBSD image now ships a newer Python. See the README section 'Custom Script extension broken'."
+              echo "EXTENSION_PYTHON_BREAK" >> "$out"
+            fi
           done
+
+      - name: Upload failure details
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-${{ matrix.scenario }}-${{ matrix.vnet }}
+          path: failure/
+          retention-days: 30
 
       - name: Check WebGUI login
         run: |
@@ -162,3 +191,44 @@ jobs:
         if: always()
         run: |
           az group delete -n "$RG" -y --no-wait || true
+
+  open-issue:
+    name: Open an issue on failure
+    needs: deploy-and-test
+    if: failure() && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Download failure details
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: failure-*
+          path: failure
+          merge-multiple: true
+
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          details=$(cat failure/*.txt 2>/dev/null || true)
+          if echo "$details" | grep -q EXTENSION_PYTHON_BREAK; then
+            title="Weekly deployment test: Custom Script extension broken by the FreeBSD image's Python"
+            intro="The Custom Script extension 1.x failed with \`No module named 'imp'\`: the FreeBSD image now ships Python 3.12 or newer. New deployments fail. Follow the README section **Custom Script extension broken**."
+          else
+            title="Weekly deployment test failed"
+            intro="The weekly deployment test failed. Check the run for the failing step."
+          fi
+          body=$(printf '%s\n\nRun: %s\n\n<details><summary>Extension output</summary>\n\n```\n%s\n```\n</details>\n' "$intro" "$RUN_URL" "$(echo "$details" | grep -v EXTENSION_PYTHON_BREAK | head -c 50000)")
+          gh label create weekly-test-failure --color B60205 --description "Weekly deployment test failed" 2>/dev/null || true
+          existing=$(gh issue list --label weekly-test-failure --state open --search "\"$title\" in:title" --json number -q '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+            echo "Commented on issue #$existing"
+          else
+            gh issue create --title "$title" --label weekly-test-failure --body "$body"
+          fi
