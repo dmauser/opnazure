@@ -1,2 +1,3 @@
 # Local Bicep builds (CI compiles into ARM/)
 bicep/main.json
+__pycache__/
