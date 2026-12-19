@@ -97,7 +97,16 @@ the script and password file as `C:/...` paths.
 | HA sync (Active-Active, Primary) | `python opnlogin.py https://<pip>:50443 <pwfile> "" /api/core/hasync_status/version` | JSON with the Secondary's firmware version |
 
 URLs: TwoNics `https://<pip>`; Active-Active Primary `https://<pip>:50443`, Secondary
-`https://<pip>:50444`. The public IP is in the deployment outputs (`publicIPAddress`) or
+`https://<pip>:50444`.
+
+**GatewayLoadBalancer** (same URLs as Active-Active): also chain a consumer Standard LB to output
+`gatewayLoadBalancerFrontendId` (Ubuntu + nginx, e.g. dmauser/azure-gateway-lb
+`bicep/consumer-vm.bicep`), confirm `curl` times out (default deny), add rules on the Primary
+with `POST /api/firewall/filter/add_rule` (interface `opt2` = glbext TCP 80, `opt1` = glbint any)
++ `/api/firewall/filter/apply`, sync with `POST /api/core/hasync_status/restart_all`, then expect
+10/10 HTTP 200. Packet capture without run-command (the VM agent hangs on OPNsense):
+`/api/diagnostics/packet_capture/set` with `{"packetcapture":{"settings":{"interface":"vxlan1,vxlan0",...}}}`,
+then `start/<uuid>`, `stop/<uuid>`, `view/<uuid>`: a SYN shows on vxlan1, then vxlan0. The public IP is in the deployment outputs (`publicIPAddress`) or
 `az network public-ip show -g <rg> -n OPNsense-PublicIP`.
 
 ## 6. Clean up and report
