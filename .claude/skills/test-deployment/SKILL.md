@@ -99,8 +99,10 @@ the script and password file as `C:/...` paths.
 URLs: TwoNics `https://<pip>`; Active-Active Primary `https://<pip>:50443`, Secondary
 `https://<pip>:50444`.
 
-**GatewayLoadBalancer** (same URLs as Active-Active): also chain a consumer Standard LB to output
-`gatewayLoadBalancerFrontendId` (Ubuntu + nginx, e.g. dmauser/azure-gateway-lb
+**GatewayLoadBalancer** (same URLs as Active-Active): with `DeployGLBTestApp=true` (default),
+`curl` the `glbTestAppUrl` output: HTTP 200 proves the data path and the preconfigured rules.
+With `DeployGLBTestApp=false`, check the firewalls have no `GLB test app` rules, then chain a
+consumer Standard LB to output `gatewayLoadBalancerFrontendId` (Ubuntu + nginx, e.g. dmauser/azure-gateway-lb
 `bicep/consumer-vm.bicep`), confirm `curl` times out (default deny), add rules on the Primary
 with `POST /api/firewall/filter/add_rule` (interface `opt2` = glbext TCP 80, `opt1` = glbint any)
 + `/api/firewall/filter/apply`, sync with `POST /api/core/hasync_status/restart_all`, then expect

@@ -39,9 +39,9 @@ This template creates a FreeBSD 15.1 VM from the Azure Marketplace and converts 
 ### Azure portal
 
 1. Click **Deploy to Azure** above.
-2. Pick the scenario (*TwoNics*, *Active-Active* or *GatewayLoadBalancer*), the VM name and size, an **OPNsense password** and your **management source IP**.
+2. Pick the scenario (*TwoNics*, *Active-Active* or *GatewayLoadBalancer*), the VM name and size, an **OPNsense password** and your **management source IP**. For GatewayLoadBalancer, keep or uncheck **Deploy a test application** ([what it does](#glb-test-app)).
 3. Choose a new VNet or your existing VNet and subnets, then create.
-4. After about 10 minutes (TwoNics) or 20 minutes (Active-Active, GatewayLoadBalancer), open the WebGUI URL from the deployment outputs and sign in as `root`.
+4. After about 10 minutes (TwoNics) or 20 minutes (Active-Active, GatewayLoadBalancer), open the WebGUI URL from the deployment outputs and sign in as `root`. With the GatewayLoadBalancer test app, also open `glbTestAppUrl`.
 
 ### Azure CLI
 
@@ -58,12 +58,12 @@ az deployment group create -g opnsense-rg -f bicep/main.bicep -p bicep/main.para
      existingUntrustedSubnetName=<untrusted subnet> existingTrustedSubnetName=<trusted subnet> \
      OpnSensePassword='<your password>'
 
-# Gateway Load Balancer pair, new VNet
+# Gateway Load Balancer pair, new VNet, with the test app (add DeployGLBTestApp=false to skip it)
 az deployment group create -g opnsense-rg -f bicep/main.bicep -p bicep/main.parameters.json \
   -p scenarioOption=GatewayLoadBalancer OpnSensePassword='<your password>'
 
 # WebGUI URL(s) and the next-hop IP for your route tables
-# (GatewayLoadBalancer: gatewayLoadBalancerFrontendId to chain your load balancer to)
+# (GatewayLoadBalancer: gatewayLoadBalancerFrontendId to chain your load balancer to, glbTestAppUrl)
 az deployment group show -g opnsense-rg -n main --query properties.outputs
 ```
 
@@ -75,7 +75,7 @@ The compiled template [`ARM/main.json`](ARM/main.json) takes the same parameters
 |---|---|
 | **Permissions** | Contributor on the target resource group. To let the deployment accept the FreeBSD image terms (the default), also the right to deploy at subscription scope, for example Contributor on the subscription. |
 | **FreeBSD image terms** | The image (publisher `freebsd`, offer `freebsd-15_1`, plan `15_1-release-amd64-gen2-zfs`) has terms that must be accepted once per subscription. `AcceptFreeBSDTerms=true` (default) does it for you; see below to do it manually. |
-| **vCPU quota** | 2 vCPUs per firewall with the default `Standard_B2s` (4 for Active-Active and GatewayLoadBalancer), plus 4 for the optional Windows VM (`Standard_B4ms`). |
+| **vCPU quota** | 2 vCPUs per firewall with the default `Standard_B2s` (4 for Active-Active and GatewayLoadBalancer), plus 4 for the optional Windows VM (`Standard_B4ms`) or 1 for the GatewayLoadBalancer test app (`Standard_B1s`). |
 
 <details>
 <summary><b>Accept the FreeBSD image terms manually</b> (when you only have resource group access)</summary>
@@ -142,13 +142,21 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
 - Fixed addresses in the trusted subnet: Gateway LB frontend at the 4th address (`10.0.1.4` in a `/24`), Primary at the 5th (`.5`), Secondary at the 6th (`.6`). In an existing subnet these must be free.
 - Gateway LB backend pool with two tunnel interfaces: *Internal* VNI 800 / UDP 10800 and *External* VNI 801 / UDP 10801, an HA-ports rule and a TCP 443 health probe.
 - On each firewall: `vxlan0` (VNI 800, interface **glbint**) and `vxlan1` (VNI 801, **glbext**) from its trusted NIC IP to the Gateway LB frontend, bridged in `bridge0`. Both NICs run at MTU 4000 so the 1550-byte VXLAN packets of full 1500-byte frames fit; the VXLAN and bridge interfaces stay at 1500. A boot hook (`/usr/local/etc/rc.syshook.d/start/25-glb-vxlan`) re-asserts this at every boot.
-- **Nothing passes until you add rules.** OPNsense filters on the bridge members: traffic from the internet to your service enters on **glbext**, the replies from your backend on **glbint**. For example, for a web server: pass TCP 80 in on *glbext*, pass any in on *glbint*. Make the changes on the Primary and sync them (*System › High Availability › Status › Synchronize*).
-- Chain after deployment, from the consumer side (another resource group or subscription is fine):
+- **Firewall rules.** OPNsense filters on the bridge members: traffic from the internet to your service enters on **glbext**, the replies from your backend on **glbint**. Without the test app nothing passes until you add rules; with it, the two rules below let TCP 80 through. For your own service, add rules the same way, for example for a web server: pass TCP 80 in on *glbext*, pass any in on *glbint*. Make the changes on the Primary and sync them (*System › High Availability › Status › Synchronize*).
+- To put your own application behind the firewalls, chain its Standard load balancer frontend (or a VM's Standard public IP) after deployment, from the consumer side (another resource group or subscription is fine):
 
   ```bash
   GLB=$(az deployment group show -g opnsense-rg -n main --query properties.outputs.gatewayLoadBalancerFrontendId.value -o tsv)
   az network lb frontend-ip update -g <consumer rg> --lb-name <consumer Standard LB> -n <frontend> --gateway-lb "$GLB"
   ```
+
+<a id="glb-test-app"></a>**GatewayLoadBalancer test app** (`DeployGLBTestApp`, on by default; the portal checkbox *Deploy a test application chained to the Gateway Load Balancer*): a ready-made consumer that shows traffic passing through the firewalls.
+
+- **What it deploys**, in the same resource group: VNet `GLB-TestApp-VNET` (`10.100.0.0/16`, not peered, so it can't clash with your networks), an NSG that allows only TCP 80 from the internet, Ubuntu 24.04 VM `GLB-TestApp-VM` (`Standard_B1s`, no public IP, no SSH exposed) running a small web page, and Standard public load balancer `GLB-TestApp-LoadBalance` whose frontend is **chained to the Gateway LB**.
+- **Firewall rules it adds** on both firewalls: *GLB test app: allow HTTP from the internet (glbext)* (pass TCP 80 in on glbext) and *GLB test app: allow traffic from the application side (glbint)* (pass any in on glbint). Without the test app they are not created, and the firewalls start with default deny.
+- **Try it:** open the `glbTestAppUrl` output (`http://<test app public IP>/`). The page says which VM served it; each request went through one of the firewalls in VXLAN. To see the packets, run *Interfaces › Diagnostics › Packet Capture* on `vxlan1` and `vxlan0`: each request shows up on vxlan1 (glbext), then vxlan0 (glbint).
+- **Remove it later:** delete the two rules on the Primary and synchronize (the firewalls go back to default deny), then delete the `GLB-TestApp-*` resources. Deleting the test app's load balancer first is the clean way: it removes the chain.
+- **Opt out:** uncheck the box in the portal, or pass `DeployGLBTestApp=false`. The firewall pair is deployed alone, with no rules, ready for your own application.
 
 **How it is installed:** after the VM is created, a Custom Script extension downloads [`scripts/configureopnsense.sh`](scripts/configureopnsense.sh), which writes the OPNsense configuration, runs opnsense-bootstrap and installs the Azure Linux Agent. The opnsense-bootstrap script and the Azure Linux Agent source are pinned to a tested version and checked against a SHA-256 before they run; OPNsense packages are verified by `pkg` with the OPNsense signing keys. The deployment finishes when the script is done; the VM reboots into OPNsense about a minute later.
 
@@ -169,6 +177,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `virtualNetworkName`, `VNETAddress`, `UntrustedSubnetCIDR`, `TrustedSubnetCIDR` | `OPN-VNET`, `10.0.0.0/16`, `10.0.0.0/24`, `10.0.1.0/24` | New VNet settings |
 | `existingUntrustedSubnetName`, `existingTrustedSubnetName` | | Subnet names when using an existing VNet |
 | `DeployWindows` | `false` | Deploy the optional Windows 11 management VM (ignored with GatewayLoadBalancer) |
+| `DeployGLBTestApp` | `true` | GatewayLoadBalancer only: deploy the [test app](#glb-test-app) chained to the Gateway LB and add firewall rules that let TCP 80 reach it. `false` = firewall pair only, default deny |
 | `WinUsername`, `WinPassword` | | Windows VM admin credentials (required when `DeployWindows` is `true`) |
 | `DeployWindowsSubnet` | `10.0.2.0/24` | Windows VM subnet prefix (new VNet) |
 | `existingWindowsSubnet` | | Windows VM subnet name (existing VNet) |
@@ -184,6 +193,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `trustedNextHopIP` | IP to use as next hop in your route tables (empty for GatewayLoadBalancer) |
 | `gatewayLoadBalancerFrontendId` | GatewayLoadBalancer: frontend IP configuration ID to chain your load balancer or public IP to |
 | `gatewayLoadBalancerFrontendIP` | GatewayLoadBalancer: Gateway LB frontend IP (VXLAN remote endpoint) |
+| `glbTestAppUrl` | GatewayLoadBalancer with `DeployGLBTestApp`: URL of the test app, served through the firewalls |
 
 ## After deployment
 
@@ -239,7 +249,7 @@ The template always deploys the `latest` version of the FreeBSD 15.1 image. If a
 
    For Active-Active, run it on the Secondary first with role `Secondary` (arguments 7 and 8 empty), then on the Primary with role `Primary`, the external load balancer's public IP as argument 7 and the Secondary's trusted NIC IP as argument 8.
 
-   For GatewayLoadBalancer, use roles `GLB-Secondary` / `GLB-Primary`, the Secondary's trusted IP as argument 8 (Primary only), and append two arguments: the firewall's own trusted NIC IP and the Gateway LB frontend IP.
+   For GatewayLoadBalancer, use roles `GLB-Secondary` / `GLB-Primary`, the Secondary's trusted IP as argument 8 (Primary only), and append three arguments: the firewall's own trusted NIC IP, the Gateway LB frontend IP, and `1` to add the test app's firewall rules (`0` for none).
 
 4. The VM reboots into OPNsense about a minute after the script ends.
 
@@ -292,7 +302,7 @@ Both deployment tests run [`deployment-test.yml`](.github/workflows/deployment-t
 
 ### Dec-2026
 
-- New **GatewayLoadBalancer** scenario: an OPNsense HA pair behind an Azure Gateway Load Balancer with the VXLAN tunnels, bridge and MTU preconfigured (ported from [azure-gateway-lb](https://github.com/dmauser/azure-gateway-lb)).
+- New **GatewayLoadBalancer** scenario: an OPNsense HA pair behind an Azure Gateway Load Balancer with the VXLAN tunnels, bridge and MTU preconfigured (ported from [azure-gateway-lb](https://github.com/dmauser/azure-gateway-lb)). It deploys a test app chained to the Gateway LB by default, with firewall rules for TCP 80 (`DeployGLBTestApp`).
 - **OPNsense 26.7** is the default, installed on **FreeBSD 15.1** (publisher `freebsd`). Windows management VM updated to Windows 11 25H2.
 - New `ManagementSourceIP` parameter restricts the WebGUI, SSH and the Windows VM's RDP to your IP.
 - The opnsense-bootstrap script and the Azure Linux Agent source are pinned to tested versions and SHA-256 checked before they run.

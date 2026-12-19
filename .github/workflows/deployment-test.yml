@@ -2,7 +2,8 @@ name: Deployment test (reusable)
 # One end-to-end deployment test: deploy one scenario into a new resource group,
 # wait for OPNsense, log in to every firewall's WebGUI with a random password,
 # check that the default password 'opnsense' is rejected, check the Gateway Load
-# Balancer (GatewayLoadBalancer), and always delete the resource group.
+# Balancer and that HTTP reaches its test app (GatewayLoadBalancer), and always
+# delete the resource group.
 #
 # Called by deploymentChecker.yml (manual, any branch) and weeklyDeploymentTest.yml
 # (scheduled, master). The caller grants `id-token: write` and passes the secrets
@@ -176,6 +177,23 @@ jobs:
           print('OK: Gateway Load Balancer as expected' if ok else '::error::Gateway Load Balancer not as expected')
           sys.exit(0 if ok else 1)
           PY
+
+      - name: Check the GLB test app
+        if: inputs.scenario == 'GatewayLoadBalancer'
+        run: |
+          # With DeployGLBTestApp (default true) the template deploys a web server
+          # chained to the Gateway LB and adds firewall rules for TCP 80: HTTP must
+          # pass through the firewalls. Older templates have no such output.
+          URL=$(az deployment group show -g "$RG" -n deployment-test --query "properties.outputs.glbTestAppUrl.value" -o tsv 2>/dev/null || true)
+          if [ -z "$URL" ]; then echo "No test app deployed; skipping."; exit 0; fi
+          for i in $(seq 1 20); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$URL" || true)
+            echo "$(date +%T) $URL: $code"
+            if [ "$code" = 200 ]; then echo "OK: the test app answers through the firewalls"; exit 0; fi
+            sleep 15
+          done
+          echo "::error::$URL: the GLB test app did not answer within 5 minutes"
+          exit 1
 
       - name: Delete resource group
         if: always()

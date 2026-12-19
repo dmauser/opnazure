@@ -484,6 +484,40 @@
         <any/>
       </destination>
     </rule>
+    <!-- GLB-TESTAPP-RULES-BEGIN: kept only when the test app is deployed (script argument 12 = 1) -->
+    <rule>
+      <type>pass</type>
+      <interface>opt2</interface>
+      <ipprotocol>inet</ipprotocol>
+      <statetype>keep state</statetype>
+      <descr>GLB test app: allow HTTP from the internet (glbext)</descr>
+      <direction>in</direction>
+      <quick>1</quick>
+      <protocol>tcp</protocol>
+      <source>
+        <any>1</any>
+      </source>
+      <destination>
+        <any>1</any>
+        <port>80</port>
+      </destination>
+    </rule>
+    <rule>
+      <type>pass</type>
+      <interface>opt1</interface>
+      <ipprotocol>inet</ipprotocol>
+      <statetype>keep state</statetype>
+      <descr>GLB test app: allow traffic from the application side (glbint)</descr>
+      <direction>in</direction>
+      <quick>1</quick>
+      <source>
+        <any>1</any>
+      </source>
+      <destination>
+        <any>1</any>
+      </destination>
+    </rule>
+    <!-- GLB-TESTAPP-RULES-END -->
   </filter>
   <rrd>
     <enable/>

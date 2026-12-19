@@ -75,6 +75,9 @@ param existingWindowsSubnet string = ''
 @sys.description('In case of deploying Windows in a New VNet this will be the Windows VM Subnet Address Space')
 param DeployWindowsSubnet string = '10.0.2.0/24'
 
+@sys.description('GatewayLoadBalancer only: also deploy a test application (Ubuntu web server behind its own Standard public load balancer, in its own VNet 10.100.0.0/16) chained to the Gateway Load Balancer, and add firewall rules that let HTTP (TCP 80) reach it. Ignored for the other scenarios.')
+param DeployGLBTestApp bool = true
+
 @sys.description('Source allowed to reach the OPNsense WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the optional Windows VM: a public IP or CIDR, for example 203.0.113.10/32. \'*\' (default) allows any source.')
 @minLength(1)
 param ManagementSourceIP string = '*'
@@ -133,6 +136,7 @@ var isActiveActive = scenarioOption == 'Active-Active'
 var isGLB = scenarioOption == 'GatewayLoadBalancer'
 var isHAPair = isActiveActive || isGLB
 var deployWindowsVM = DeployWindows && !isGLB
+var deployGLBTestApp = isGLB && DeployGLBTestApp
 var gatewayLoadBalanceName = 'Gateway-LoadBalance'
 var gatewayLoadBalanceFIPConfName = 'FW'
 var gatewayLoadBalanceBAPName = 'OPNSense'
@@ -599,6 +603,19 @@ module glb 'modules/vnet/lb.bicep' = if (isGLB) {
   ]
 }
 
+// GatewayLoadBalancer: optional test application chained to the Gateway LB
+module glbTestApp 'modules/glb/testapp.bicep' = if (deployGLBTestApp) {
+  name: 'GLB-TestApp'
+  params: {
+    Location: Location
+    gatewayLoadBalancerFrontendId: resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', gatewayLoadBalanceName, gatewayLoadBalanceFIPConfName)
+    adminPassword: TempPassword
+  }
+  dependsOn: [
+    glb
+  ]
+}
+
 // Create OPNSense Active-Active (also the GatewayLoadBalancer pair)
 // Create OPNsense Secondary
 module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(isHAPair){
@@ -617,6 +634,7 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(isHAPair){
       OpnSensePasswordB64: OpnSensePasswordB64
       LocalIP: isGLB ? glbAddresses!.outputs.secondaryTrustedIP : ''
       GLBIP: isGLB ? glbAddresses!.outputs.glbFrontendIP : ''
+      GLBTestApp: deployGLBTestApp ? '1' : '0'
     }
     trustedNicPrivateIP: isGLB ? glbAddresses!.outputs.secondaryTrustedIP : ''
     OPNScriptURI: OpnScriptURI
@@ -660,6 +678,7 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(isHAPair){
       OpnSensePasswordB64: OpnSensePasswordB64
       LocalIP: isGLB ? glbAddresses!.outputs.primaryTrustedIP : ''
       GLBIP: isGLB ? glbAddresses!.outputs.glbFrontendIP : ''
+      GLBTestApp: deployGLBTestApp ? '1' : '0'
     }
     trustedNicPrivateIP: isGLB ? glbAddresses!.outputs.primaryTrustedIP : ''
     OPNScriptURI: OpnScriptURI
@@ -840,5 +859,7 @@ output opnSenseWebGuiUrls array = isHAPair ? [
 output trustedNextHopIP string = isActiveActive ? ilb!.outputs.frontendIP.privateIPAddress : scenarioOption == 'TwoNics' ? opnSenseTwoNics!.outputs.trustedNicIP : ''
 @sys.description('GatewayLoadBalancer only: frontend IP configuration ID to chain a consumer Standard LB frontend or VM public IP to (az network lb frontend-ip update --gateway-lb <id>).')
 output gatewayLoadBalancerFrontendId string = isGLB ? resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', gatewayLoadBalanceName, gatewayLoadBalanceFIPConfName) : ''
+@sys.description('GatewayLoadBalancer with DeployGLBTestApp only: URL of the test application (through the firewalls).')
+output glbTestAppUrl string = deployGLBTestApp ? glbTestApp!.outputs.url : ''
 @sys.description('GatewayLoadBalancer only: GLB frontend IP (VXLAN remote endpoint of both NVAs).')
 output gatewayLoadBalancerFrontendIP string = isGLB ? glbAddresses!.outputs.glbFrontendIP : ''
