@@ -14,6 +14,9 @@ name: Deployment Checker
 # on another branch with: gh workflow run deploymentChecker.yml --ref <branch>
 
 on:
+  # TEMPORARY: lets the pull request test this workflow before it is on master. Remove before merging.
+  pull_request:
+    branches: [dev]
   workflow_dispatch:
     inputs:
       scenario:
