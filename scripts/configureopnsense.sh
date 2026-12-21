@@ -350,7 +350,8 @@ sysrc waagent_enable=YES
 # Create /usr/local/bin/python symlink pointing at the installed python3 binary.
 # Detected dynamically so it remains correct if the python3 minor version changes.
 log "Configuring python symlink for waagent..."
-PYTHON3_BIN=$(ls /usr/local/bin/python3.* 2>/dev/null | grep -v '\.py$' | sort -V | tail -1)
+# Only match the interpreter (python3.13), not python3.13-config, which sorts last.
+PYTHON3_BIN=$(ls /usr/local/bin/python3.* 2>/dev/null | grep -E '/python3\.[0-9]+$' | sort -V | tail -1)
 if [ -n "$PYTHON3_BIN" ] && [ ! -e /usr/local/bin/python ]; then
     ln -s "$PYTHON3_BIN" /usr/local/bin/python
     log "Symlink created: /usr/local/bin/python -> ${PYTHON3_BIN}"
