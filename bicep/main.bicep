@@ -999,6 +999,8 @@ output opnSenseWebGuiUrls array = isHAPair ? [
   // PublicIPOption none or setupOnly: only reachable from the VNet, on the untrusted NIC.
   'https://${noFirewallPublicIP ? opnSenseTwoNics!.outputs.untrustedNicIP : fwPublicIPAddress}'
 ]
+@sys.description('Security reminders for this deployment (empty when there are none).')
+output securityReminders string = trim('${OpnSensePassword == 'opnsense' ? 'The root password is the default opnsense: change it now in System > Access > Users. ' : ''}${ManagementSourceIP == '*' && !noFirewallPublicIP ? 'The WebGUI and SSH are open to the whole internet: redeploy with ManagementSourceIP set to your IP, or restrict them in the NSG ${networkSecurityGroupName}. ' : ''}')
 @sys.description('How to open the OPNsense WebGUI after the deployment, in one sentence.')
 output opnSenseWebGuiAccess string = isHAPair ? 'Primary: https://${fwPublicIPAddress}:50443, Secondary: https://${fwPublicIPAddress}:50444. Sign in as root with your OPNsense password (opnsense if you did not set one).' : noFirewallPublicIP ? 'The firewall has no public IP: from a jump box in this VNet (or a peered one), open https://${opnSenseTwoNics!.outputs.untrustedNicIP}. Sign in as root with your OPNsense password (opnsense if you did not set one).' : 'Open https://${fwPublicIPAddress} and sign in as root with your OPNsense password (opnsense if you did not set one).'
 @sys.description('PublicIPOption setupOnly only: the setup public IP is detached from the firewall but still exists (and is billed). Delete it with this command.')

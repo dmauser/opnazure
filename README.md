@@ -232,6 +232,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `publicIPAddress` | Public IP of the firewall (TwoNics) or of the external load balancer (Active-Active, GatewayLoadBalancer) |
 | `opnSenseWebGuiUrls` | WebGUI URL(s) |
 | `opnSenseWebGuiAccess` | How to open the WebGUI, in one sentence (with no public IP: the private address to open from a jump box) |
+| `securityReminders` | What still needs securing: the default `opnsense` password, or a WebGUI open to the internet (`ManagementSourceIP=*`). Empty when there is nothing |
 | `setupPublicIPDeleteCommand` | `PublicIPOption=setupOnly`: command that deletes the detached setup public IP |
 | `trustedNextHopIP` | IP to use as next hop in your route tables (empty for GatewayLoadBalancer) |
 | `gatewayLoadBalancerFrontendId` | GatewayLoadBalancer: frontend IP configuration ID to chain your load balancer or public IP to |
