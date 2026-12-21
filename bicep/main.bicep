@@ -75,8 +75,11 @@ param existingWindowsSubnet string = ''
 @sys.description('In case of deploying Windows in a New VNet this will be the Windows VM Subnet Address Space')
 param DeployWindowsSubnet string = '10.0.2.0/24'
 
-@sys.description('GatewayLoadBalancer only: also deploy a test application (Ubuntu web server behind its own Standard public load balancer, in its own VNet 10.100.0.0/16) chained to the Gateway Load Balancer, and add firewall rules that let HTTP (TCP 80) reach it. Ignored for the other scenarios.')
+@sys.description('GatewayLoadBalancer only: also deploy a test application (Ubuntu web server behind its own Standard public load balancer, in its own VNet, GLBTestAppVnetAddress) chained to the Gateway Load Balancer, and add firewall rules that let HTTP (TCP 80) reach it. Ignored for the other scenarios.')
 param DeployGLBTestApp bool = true
+
+@sys.description('GatewayLoadBalancer with DeployGLBTestApp only: address space of the test application VNet, a /8 to /29 CIDR. Its first /24 (or the whole VNet when smaller) is the app subnet. The VNet is not peered with the firewall VNet, so it may overlap it.')
+param GLBTestAppVnetAddress string = '10.100.0.0/16'
 
 @sys.description('Source allowed to reach the OPNsense WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the optional Windows VM: a public IP or CIDR, for example 203.0.113.10/32. \'*\' (default) allows any source.')
 @minLength(1)
@@ -108,6 +111,17 @@ var freebsdImage = {
 }
 var TempUsername = 'azureuser'
 var OpnSensePasswordB64 = base64(OpnSensePassword)
+
+// GLB test app VM: it signs in as azureuser with OpnSensePassword when Azure accepts
+// that as a Linux VM password (3 of: lowercase, uppercase, digit, special; up to 72
+// characters). Otherwise (for example the default 'opnsense') it gets the random
+// TempPassword, so the deployment never fails on it; glbTestAppLogin says which.
+var pwHasLower = toUpper(OpnSensePassword) != OpnSensePassword
+var pwHasUpper = toLower(OpnSensePassword) != OpnSensePassword
+var pwHasDigit = length(filter(range(0, 10), d => contains(OpnSensePassword, string(d)))) > 0
+var pwHasSpecial = length(filter(range(0, length(OpnSensePassword)), i => !contains('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', substring(OpnSensePassword, i, 1)))) > 0
+var pwClasses = (pwHasLower ? 1 : 0) + (pwHasUpper ? 1 : 0) + (pwHasDigit ? 1 : 0) + (pwHasSpecial ? 1 : 0)
+var glbTestAppUsesOpnSensePassword = pwClasses >= 3 && length(OpnSensePassword) <= 72
 var untrustedSubnetName = 'Untrusted-Subnet'
 var trustedSubnetName = 'Trusted-Subnet'
 var VMOPNsensePrimaryName = '${virtualMachineName}-Primary'
@@ -609,7 +623,8 @@ module glbTestApp 'modules/glb/testapp.bicep' = if (deployGLBTestApp) {
   params: {
     Location: Location
     gatewayLoadBalancerFrontendId: resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', gatewayLoadBalanceName, gatewayLoadBalanceFIPConfName)
-    adminPassword: TempPassword
+    adminPassword: glbTestAppUsesOpnSensePassword ? OpnSensePassword : TempPassword
+    vnetAddress: GLBTestAppVnetAddress
   }
   dependsOn: [
     glb
@@ -861,5 +876,7 @@ output trustedNextHopIP string = isActiveActive ? ilb!.outputs.frontendIP.privat
 output gatewayLoadBalancerFrontendId string = isGLB ? resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', gatewayLoadBalanceName, gatewayLoadBalanceFIPConfName) : ''
 @sys.description('GatewayLoadBalancer with DeployGLBTestApp only: URL of the test application (through the firewalls).')
 output glbTestAppUrl string = deployGLBTestApp ? glbTestApp!.outputs.url : ''
+@sys.description('GatewayLoadBalancer with DeployGLBTestApp only: how to sign in to the test app VM (GLB-TestApp-VM): its user name and which password it got.')
+output glbTestAppLogin string = !deployGLBTestApp ? '' : glbTestAppUsesOpnSensePassword ? 'azureuser, with the OPNsense password (OpnSensePassword). No public IP: use Serial Console or Bastion.' : 'azureuser, with a random password: the OPNsense password does not meet the Azure Linux password rules. Set one with: az vm user update -g ${resourceGroup().name} -n GLB-TestApp-VM -u azureuser -p <password>'
 @sys.description('GatewayLoadBalancer only: GLB frontend IP (VXLAN remote endpoint of both NVAs).')
 output gatewayLoadBalancerFrontendIP string = isGLB ? glbAddresses!.outputs.glbFrontendIP : ''
