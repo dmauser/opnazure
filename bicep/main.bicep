@@ -740,11 +740,11 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(isHAPair){
       WindowsSubnetName: deployWindowsVM ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
       publicIPAddress: fwPublicIPAddress
       opnSenseSecondarytrustedNicIP: ''
-      OpnSensePasswordB64: OpnSensePasswordB64
       LocalIP: isGLB ? glbAddresses!.outputs.secondaryTrustedIP : ''
       GLBIP: isGLB ? glbAddresses!.outputs.glbFrontendIP : ''
       GLBTestApp: deployGLBTestApp ? '1' : '0'
     }
+    OpnSensePasswordB64: OpnSensePasswordB64
     trustedNicPrivateIP: isGLB ? glbAddresses!.outputs.secondaryTrustedIP : ''
     OPNScriptURI: OpnScriptURI
     ShellScriptName: ShellScriptName
@@ -789,11 +789,11 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(isHAPair){
       WindowsSubnetName: deployWindowsVM ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
       publicIPAddress: fwPublicIPAddress
       opnSenseSecondarytrustedNicIP: isHAPair ? opnSenseSecondary!.outputs.trustedNicIP : ''
-      OpnSensePasswordB64: OpnSensePasswordB64
       LocalIP: isGLB ? glbAddresses!.outputs.primaryTrustedIP : ''
       GLBIP: isGLB ? glbAddresses!.outputs.glbFrontendIP : ''
       GLBTestApp: deployGLBTestApp ? '1' : '0'
     }
+    OpnSensePasswordB64: OpnSensePasswordB64
     trustedNicPrivateIP: isGLB ? glbAddresses!.outputs.primaryTrustedIP : ''
     OPNScriptURI: OpnScriptURI
     ShellScriptName: ShellScriptName
@@ -835,8 +835,8 @@ module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNi
       WindowsSubnetName: deployWindowsVM ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
       publicIPAddress: ''
       opnSenseSecondarytrustedNicIP: ''
-      OpnSensePasswordB64: OpnSensePasswordB64
     }
+    OpnSensePasswordB64: OpnSensePasswordB64
     OPNScriptURI: OpnScriptURI
     ShellScriptName: ShellScriptName
     TempPassword: TempPassword

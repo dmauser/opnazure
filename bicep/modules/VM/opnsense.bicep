@@ -13,6 +13,9 @@ param ExternalLoadBalancerBackendAddressPoolId string = ''
 param InternalLoadBalancerBackendAddressPoolId string = ''
 param ExternalloadBalancerInboundNatRulesId string = ''
 param ShellScriptObj object = {}
+@sys.description('Base64 of the OPNsense root password (script argument 9). Secure, so it is not recorded in the deployment parameters.')
+@secure()
+param OpnSensePasswordB64 string = ''
 @sys.description('Static private IP of the trusted NIC. Empty (default) = dynamic. The Gateway Load Balancer scenario pins it: it is the VXLAN local endpoint and the HA sync peer.')
 param trustedNicPrivateIP string = ''
 param multiNicSupport bool
@@ -163,7 +166,7 @@ resource vmext 'Microsoft.Compute/virtualMachines/extensions@2023-07-01' = {
     // rules 1/0) are only appended for the Gateway Load Balancer roles.
     settings: {}
     protectedSettings: {
-      commandToExecute: '/bin/sh -c \'fetch -q "${OPNScriptURI}${ShellScriptName}" && exec sh "${ShellScriptName}" "${ShellScriptObj.OpnScriptURI}" "${ShellScriptObj.OpnVersion}" "${ShellScriptObj.WALinuxVersion}" "${ShellScriptObj.OpnType}" "${!empty(ShellScriptObj.TrustedSubnetName) ? cidrHost(contains(trustedSubnet.properties, 'addressPrefixes') ? trustedSubnet.properties.addressPrefixes[0] : trustedSubnet.properties.addressPrefix, 0) : ''}" "${!empty(ShellScriptObj.WindowsSubnetName) ? contains(windowsvmsubnet.properties, 'addressPrefixes') ? windowsvmsubnet.properties.addressPrefixes[0] : windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'}" "${ShellScriptObj.publicIPAddress}" "${ShellScriptObj.opnSenseSecondarytrustedNicIP}" "${ShellScriptObj.OpnSensePasswordB64}"${empty(ShellScriptObj.?GLBIP ?? '') ? '' : ' "${ShellScriptObj.?LocalIP ?? ''}" "${ShellScriptObj.?GLBIP ?? ''}" "${ShellScriptObj.?GLBTestApp ?? '0'}"'}\''
+      commandToExecute: '/bin/sh -c \'fetch -q "${OPNScriptURI}${ShellScriptName}" && exec sh "${ShellScriptName}" "${ShellScriptObj.OpnScriptURI}" "${ShellScriptObj.OpnVersion}" "${ShellScriptObj.WALinuxVersion}" "${ShellScriptObj.OpnType}" "${!empty(ShellScriptObj.TrustedSubnetName) ? cidrHost(contains(trustedSubnet.properties, 'addressPrefixes') ? trustedSubnet.properties.addressPrefixes[0] : trustedSubnet.properties.addressPrefix, 0) : ''}" "${!empty(ShellScriptObj.WindowsSubnetName) ? contains(windowsvmsubnet.properties, 'addressPrefixes') ? windowsvmsubnet.properties.addressPrefixes[0] : windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'}" "${ShellScriptObj.publicIPAddress}" "${ShellScriptObj.opnSenseSecondarytrustedNicIP}" "${OpnSensePasswordB64}"${empty(ShellScriptObj.?GLBIP ?? '') ? '' : ' "${ShellScriptObj.?LocalIP ?? ''}" "${ShellScriptObj.?GLBIP ?? ''}" "${ShellScriptObj.?GLBTestApp ?? '0'}"'}\''
     }
   }
 }
