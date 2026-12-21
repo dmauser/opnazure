@@ -333,9 +333,19 @@ else
     log "WARNING: no pinned checksum for WALinuxAgent ${WA_LINUX_VERSION}; installing it unverified."
 fi
 tar -xzf "v${WA_LINUX_VERSION}.tar.gz" || die "Failed to extract WALinuxAgent."
+# The bootstrap removed every FreeBSD package and OPNsense does not ship
+# setuptools, which setup.py needs: install it for OPNsense's python3
+# (e.g. py313-setuptools). Without it nothing is installed and the VM agent
+# never starts under OPNsense ("VM Agent is unresponsive").
+PY_FLAVOR=$(python3 -c 'import sys; print("py%d%d" % sys.version_info[:2])') || die "python3 not found after the bootstrap."
+pkg install -y "${PY_FLAVOR}-setuptools" || die "Failed to install ${PY_FLAVOR}-setuptools."
 cd "WALinuxAgent-${WA_LINUX_VERSION}/" || die "WALinuxAgent source folder not found."
-python3 setup.py install --register-service --lnx-distro=freebsd --force
+python3 setup.py install --register-service --lnx-distro=freebsd --force || die "WALinuxAgent install failed."
 cd ..
+[ -x /etc/rc.d/waagent ] && [ -f /etc/waagent.conf ] || die "WALinuxAgent rc script or waagent.conf missing after install."
+# setup.py does not enable the service on FreeBSD; the image's rc.conf does.
+# Set it explicitly (OPNsense's rc.freebsd reads /etc/rc.conf at every boot).
+sysrc waagent_enable=YES
 
 # Create /usr/local/bin/python symlink pointing at the installed python3 binary.
 # Detected dynamically so it remains correct if the python3 minor version changes.
