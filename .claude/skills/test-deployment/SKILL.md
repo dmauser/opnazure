@@ -108,7 +108,7 @@ consumer Standard LB to output `gatewayLoadBalancerFrontendId` (Ubuntu + nginx, 
 `bicep/consumer-vm.bicep`), confirm `curl` times out (default deny), add rules on the Primary
 with `POST /api/firewall/filter/add_rule` (interface `opt2` = glbext TCP 80, `opt1` = glbint any)
 + `/api/firewall/filter/apply`, sync with `POST /api/core/hasync_status/restart_all`, then expect
-10/10 HTTP 200. Packet capture without run-command (the VM agent hangs on OPNsense):
+10/10 HTTP 200. Packet capture through the API (or `tcpdump` with `az vm run-command` when deployed with `EnableRunCommand`):
 `/api/diagnostics/packet_capture/set` with `{"packetcapture":{"settings":{"interface":"vxlan1,vxlan0",...}}}`,
 then `start/<uuid>`, `stop/<uuid>`, `view/<uuid>`: a SYN shows on vxlan1, then vxlan0. The public IP is in the deployment outputs (`publicIPAddress`) or
 `az network public-ip show -g <rg> -n OPNsense-PublicIP`.

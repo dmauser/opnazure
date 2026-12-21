@@ -226,6 +226,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `existingWindowsSubnet` | | Windows VM subnet name (existing VNet) |
 | `OpnScriptURI` | `master` branch `scripts/` URL | Where the VM downloads the setup script and config files. Must end with `/` |
 | `WALinuxVersion` | `2.15.0.1` | Azure Linux Agent version installed on OPNsense. Versions without a pinned checksum in the script install unverified, with a warning in the log |
+| `EnableRunCommand` | `true` | Set up [Azure Run Command](#run-command) on the firewalls: turns on FreeBSD's Linux binary compatibility (the Run Command extension is a Linux program) and adds two GNU-compatible wrappers (`date`, `readlink`) for the agent. `false` = no Linux compatibility layer on the firewall; the VM agent still runs and reports *Ready* |
 
 **Outputs**
 
@@ -256,6 +257,19 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 
 If the custom password cannot be applied during installation, the script keeps `opnsense` for both the root account and the HA sync settings, so the pair keeps syncing, and logs a warning in the extension output.
 
+### Run Command
+
+The Azure VM agent keeps running under OPNsense, so the VMs report *Ready* and you can run shell commands on a firewall as root without signing in or opening SSH, from the CLI or the portal (**Operations › Run command › RunShellScript**). This needs `EnableRunCommand=true` (the default):
+
+```bash
+az vm run-command invoke -g opnsense-rg -n <vm name> --command-id RunShellScript --scripts "opnsense-version"
+```
+
+- Expect about 30 to 60 seconds per command; one command at a time per VM (a second one fails with `Conflict`).
+- Commands run as root, with OPNsense's tools available (`configctl`, `pfctl`, `opnsense-version`). Use it for diagnostics or recovery, for example `configctl webgui restart`, or a packet capture with `tcpdump -c 20 -ni hn1`.
+- Anyone with `Microsoft.Compute/virtualMachines/runCommand/action` on the VM (for example *Virtual Machine Contributor*) can run commands as root on the firewall. Restrict that role like SSH access.
+- Only Run Command is tested. Other VM extensions are not supported on OPNsense; in particular the Custom Script extension can't run again after the setup (OPNsense's Python is too new for it).
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |
@@ -267,6 +281,8 @@ If the custom password cannot be applied during installation, the script keeps `
 | Extension fails with `Checksum mismatch` | An upstream file changed at its pinned version (rare; GitHub regenerated an archive, or a tampered download). Open an [issue](https://github.com/dmauser/opnazure/issues); don't remove the check. |
 | Extension fails with `No module named 'imp'` | The FreeBSD image ships Python 3.12 or newer, which the extension can't run on. See [Custom Script extension broken](#custom-script-extension-broken). |
 | WebGUI not answering right after the deployment | The VM reboots into OPNsense about a minute after the deployment ends. Wait a few minutes. |
+| VM agent *Not Ready* or "VM Agent is unresponsive" | Normal for the first minutes after the reboot into OPNsense. If it stays that way, the firewall was deployed with an older template; Run Command and extensions don't work on it. Check the agent on the console with `configctl waagent status`. |
+| `az vm run-command` fails with `Exec format error` (exit 126) | The firewall was deployed with `EnableRunCommand=false` (or an older template), so it can't run the Linux Run Command extension. Redeploy with `EnableRunCommand=true`. |
 
 ```bash
 # Setup script output
@@ -299,6 +315,8 @@ The template always deploys the `latest` version of the FreeBSD 15.1 image. If a
 
    For GatewayLoadBalancer, use roles `GLB-Secondary` / `GLB-Primary`, the Secondary's trusted IP as argument 8 (Primary only), and append three arguments: the firewall's own trusted NIC IP, the Gateway LB frontend IP, and `1` to add the test app's firewall rules (`0` for none).
 
+   To skip the [Run Command](#run-command) setup (`EnableRunCommand=false`), append `0` as argument 13; other scenarios first pass three empty arguments (`"" "" ""`) for 10 to 12.
+
 4. The VM reboots into OPNsense about a minute after the script ends.
 
 **Maintainers:** pin the last working image version in `bicep/modules/VM/opnsense.bicep` (`version: 'latest'`; list versions with `az vm image list --publisher freebsd --offer freebsd-15_1 --sku 15_1-release-amd64-gen2-zfs --all`), or move to an image that still ships Python 3.11, until Microsoft fixes the extension.
@@ -308,6 +326,7 @@ The template always deploys the `latest` version of the FreeBSD 15.1 image. If a
 - **OPNsense 26.7 or later only.** opnsense-bootstrap only installs an OPNsense series on the FreeBSD major version it is built on. 26.7 is built on FreeBSD 15; 26.1 and older (FreeBSD 14) can't be deployed with current Azure images.
 - **Custom Script extension 1.x.** FreeBSD only supports the legacy `CustomScriptForLinux` 1.x extension, which does not run on Python 3.12 or later. FreeBSD 15.1 ships Python 3.11, so this works today; a future image with a newer Python will break deployments until Microsoft updates the extension. The weekly test watches for this; see [Custom Script extension broken](#custom-script-extension-broken).
 - The Azure Linux Agent is built from source (`WALinuxVersion`) because OPNsense does not ship it.
+- Run Command is the only VM extension that works after the setup, and only with `EnableRunCommand=true`. See [Run Command](#run-command).
 
 ## Development
 
@@ -340,11 +359,11 @@ Or run the [Deployment Checker](.github/workflows/deploymentChecker.yml) on the 
 | Workflow | Runs | What it does | Status |
 |---|---|---|---|
 | [BicepBuild](.github/workflows/bicepBuild.yml) | Push to `dev` (`bicep/`) | Compiles Bicep into `ARM/` and commits it | [![BicepBuild](https://github.com/dmauser/opnazure/actions/workflows/bicepBuild.yml/badge.svg?branch=dev)](https://github.com/dmauser/opnazure/actions/workflows/bicepBuild.yml) |
-| [Weekly Deployment Test](.github/workflows/weeklyDeploymentTest.yml) | Tuesdays 23:00 UTC, `master` | Deploys all six combinations (TwoNics, Active-Active, GatewayLoadBalancer × new/existing VNet) from `ARM/main.json`, checks the root login on every firewall and that `opnsense` is rejected, checks the Gateway LB, deletes everything | [![Weekly Deployment Test](https://github.com/dmauser/opnazure/actions/workflows/weeklyDeploymentTest.yml/badge.svg?branch=master)](https://github.com/dmauser/opnazure/actions/workflows/weeklyDeploymentTest.yml) |
+| [Weekly Deployment Test](.github/workflows/weeklyDeploymentTest.yml) | Tuesdays 23:00 UTC, `master` | Deploys all six combinations (TwoNics, Active-Active, GatewayLoadBalancer × new/existing VNet) from `ARM/main.json`, checks the root login on every firewall and that `opnsense` is rejected, checks the VM agent and Run Command on every firewall, checks the Gateway LB, deletes everything | [![Weekly Deployment Test](https://github.com/dmauser/opnazure/actions/workflows/weeklyDeploymentTest.yml/badge.svg?branch=master)](https://github.com/dmauser/opnazure/actions/workflows/weeklyDeploymentTest.yml) |
 | [Release Check](.github/workflows/releaseCheck.yml) | 1st of the month, `master` | Opens an issue when a newer OPNsense series or FreeBSD image is available | [![Release Check](https://github.com/dmauser/opnazure/actions/workflows/releaseCheck.yml/badge.svg?branch=master)](https://github.com/dmauser/opnazure/actions/workflows/releaseCheck.yml) |
-| [Deployment Checker](.github/workflows/deploymentChecker.yml) | Manual, any branch | Same tests as the weekly test, but deploys `bicep/main.bicep` with the scripts of the branch it runs on; pick a scenario and VNet mode or run all six | [![Deployment Checker](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker.yml/badge.svg?branch=dev)](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker.yml) |
+| [Deployment Checker](.github/workflows/deploymentChecker.yml) | Manual, any branch | Same tests as the weekly test, but deploys `bicep/main.bicep` with the scripts of the branch it runs on; pick a scenario and VNet mode or run all six, and whether to test with `EnableRunCommand` (default) or without | [![Deployment Checker](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker.yml/badge.svg?branch=dev)](https://github.com/dmauser/opnazure/actions/workflows/deploymentChecker.yml) |
 
-Both deployment tests run [`deployment-test.yml`](.github/workflows/deployment-test.yml) once per scenario and VNet mode (at most 4 at a time): deploy, wait for OPNsense, log in to every firewall with a random password, check that `opnsense` is rejected and the Gateway LB is set up, delete the resource group. Run the checker on a branch with `gh workflow run deploymentChecker.yml --ref <branch> -f scenario=all -f vnet=both`. All workflows sign in to Azure with **GitHub OIDC** (no stored password): repository secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` of an Entra app with federated credentials for this repository and Contributor on the test subscription.
+Both deployment tests run [`deployment-test.yml`](.github/workflows/deployment-test.yml) once per scenario and VNet mode (at most 4 at a time): deploy, wait for OPNsense, log in to every firewall with a random password, check that `opnsense` is rejected, check that every firewall's VM agent is *Ready* and (with `EnableRunCommand`) that `az vm run-command` returns `opnsense-version`, check the Gateway LB is set up, delete the resource group. Templates without `EnableRunCommand` (an `ARM/main.json` not yet regenerated) skip the agent and Run Command check. Run the checker on a branch with `gh workflow run deploymentChecker.yml --ref <branch> -f scenario=all -f vnet=both` (add `-f run-command=false` to test without Run Command). All workflows sign in to Azure with **GitHub OIDC** (no stored password): repository secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` of an Entra app with federated credentials for this repository and Contributor on the test subscription.
 
 ## Changelog
 
