@@ -1,0 +1,102 @@
+name: Weekly Deployment Test
+# Deploys every scenario (TwoNics / Active-Active / GatewayLoadBalancer x new /
+# existing VNet) from the published template (ARM/main.json, the one the "Deploy
+# to Azure" button uses, with its default scripts from master). Each combination
+# is one run of deployment-test.yml, shared with the Deployment Checker: it logs
+# in to every firewall with a random password, checks that 'opnsense' is
+# rejected and the Gateway Load Balancer is set up, and always deletes the test
+# resource group.
+#
+# Prerequisites
+# - AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID secrets: an Entra app
+#   with a GitHub federated credential (OIDC, no stored password) for
+#   repo:dmauser/opnazure:ref:refs/heads/master. It needs Contributor on the
+#   subscription: the template accepts the FreeBSD image terms at subscription scope.
+# - vCPU quota for 16 B-series vCPUs in the test region: 6 jobs, at most 4 at a
+#   time (max-parallel), 2 vCPUs per firewall.
+#
+# GitHub runs scheduled workflows only from the default branch (master).
+#
+# Early warning: every run records the FreeBSD image version it deployed in the
+# run summary. When a run fails, the open-issue job opens (or comments on) an
+# issue labeled weekly-test-failure. If the Custom Script extension 1.x failed
+# because the image's Python no longer has the imp module (Python 3.12+), the
+# issue says so: see "Custom Script extension broken" in the README.
+
+on:
+  schedule:
+    # Every Tuesday at 23:00 UTC
+    - cron: "0 23 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: weekly-deployment-test
+  cancel-in-progress: false
+
+jobs:
+  deploy-and-test:
+    name: ${{ matrix.scenario }} (${{ matrix.vnet }} VNet)
+    if: github.ref == 'refs/heads/master'
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        scenario: [TwoNics, Active-Active, GatewayLoadBalancer]
+        vnet: [new, existing]
+    # The test itself (deploy, logins, Gateway LB check, cleanup, failure
+    # details) is shared with the Deployment Checker.
+    uses: ./.github/workflows/deployment-test.yml
+    with:
+      scenario: ${{ matrix.scenario }}
+      vnet: ${{ matrix.vnet }}
+      template: ARM/main.json
+      parameters: ARM/main.parameters.json
+      script-ref: ""
+      rg-prefix: opnazure-weekly
+      purpose-tag: opnazure-weekly-test
+    secrets: inherit
+
+  open-issue:
+    name: Open an issue on failure
+    needs: deploy-and-test
+    if: failure() && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Download failure details
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: failure-*
+          path: failure
+          merge-multiple: true
+
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          details=$(cat failure/*.txt 2>/dev/null || true)
+          if echo "$details" | grep -q EXTENSION_PYTHON_BREAK; then
+            title="Weekly deployment test: Custom Script extension broken by the FreeBSD image's Python"
+            intro="The Custom Script extension 1.x failed with \`No module named 'imp'\`: the FreeBSD image now ships Python 3.12 or newer. New deployments fail. Follow the README section **Custom Script extension broken**."
+          else
+            title="Weekly deployment test failed"
+            intro="The weekly deployment test failed. Check the run for the failing step."
+          fi
+          body=$(printf '%s\n\nRun: %s\n\n<details><summary>Extension output</summary>\n\n```\n%s\n```\n</details>\n' "$intro" "$RUN_URL" "$(echo "$details" | grep -v EXTENSION_PYTHON_BREAK | head -c 50000)")
+          gh label create weekly-test-failure --color B60205 --description "Weekly deployment test failed" 2>/dev/null || true
+          existing=$(gh issue list --label weekly-test-failure --state open --search "\"$title\" in:title" --json number -q '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+            echo "Commented on issue #$existing"
+          else
+            gh issue create --title "$title" --label weekly-test-failure --body "$body"
+          fi
