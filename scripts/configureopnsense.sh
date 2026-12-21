@@ -365,9 +365,9 @@ sed -i "" 's/ResourceDisk.EnableSwap=y/ResourceDisk.EnableSwap=n/' /usr/local/et
 
 # Run Command (az vm run-command) uses the RunCommandLinux extension, a Linux
 # binary: enable FreeBSD's Linux ABI (rc.d/linux loads linux64, sets the ELF
-# fallback brand and mounts linprocfs). Its bash shim also calls GNU
-# 'date --utc --iso-8601=seconds', so a wrapper first in the agent's PATH
-# translates that for FreeBSD date.
+# fallback brand and mounts linprocfs). Its bash shim also uses GNU
+# 'date --utc --iso-8601=seconds' and 'readlink -f' on a file that does not
+# exist yet, so wrappers first in the agent's PATH translate those.
 log "Enabling Linux binary compatibility for Run Command..."
 sysrc linux_enable=YES
 mkdir -p /usr/local/libexec/waagent-compat
@@ -379,7 +379,18 @@ case "$*" in
 esac
 exec /bin/date "$@"
 EOL
-chmod +x /usr/local/libexec/waagent-compat/date
+cat > /usr/local/libexec/waagent-compat/readlink <<'EOL'
+#!/bin/sh
+# GNU 'readlink -f': also resolves a path whose last component does not exist
+if [ "$1" = "-f" ] && [ $# -eq 2 ]; then
+    /usr/bin/realpath "$2" 2>/dev/null && exit 0
+    _d=$(/usr/bin/realpath "$(dirname "$2")") || exit 1
+    echo "${_d%/}/$(basename "$2")"
+    exit 0
+fi
+exec /usr/bin/readlink "$@"
+EOL
+chmod +x /usr/local/libexec/waagent-compat/date /usr/local/libexec/waagent-compat/readlink
 sysrc waagent_env="PATH=/usr/local/libexec/waagent-compat:/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin"
 
 log "Installing waagent actions configuration..."
