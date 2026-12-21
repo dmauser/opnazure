@@ -156,6 +156,13 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
 - **Firewall rules it adds** on both firewalls: *GLB test app: allow HTTP from the internet (glbext)* (pass TCP 80 in on glbext) and *GLB test app: allow traffic from the application side (glbint)* (pass any in on glbint). Without the test app they are not created, and the firewalls start with default deny.
 - **Try it:** open the `glbTestAppUrl` output (`http://<test app public IP>/`). The page says which VM served it; each request went through one of the firewalls in VXLAN. To see the packets, run *Interfaces › Diagnostics › Packet Capture* on `vxlan1` and `vxlan0`: each request shows up on vxlan1 (glbext), then vxlan0 (glbint).
 - **Remove it later:** delete the two rules on the Primary and synchronize (the firewalls go back to default deny), then delete the `GLB-TestApp-*` resources. Deleting the test app's load balancer first is the clean way: it removes the chain.
+- **Sign in to the test VM:** user `azureuser`, password = your `OpnSensePassword` when Azure accepts it as a Linux password (at least 3 of: lowercase, uppercase, digit, special character). With the default `opnsense`, or another password that doesn't qualify, the VM gets a random password instead and the deployment still succeeds; the `glbTestAppLogin` output says which one it got. The VM has no public IP and its NSG allows only TCP 80, so sign in through:
+  - **Serial Console** (no extra resources): portal › `GLB-TestApp-VM` › *Help* › *Serial console*, or `az serial-console connect -g <rg> -n GLB-TestApp-VM` (needs the `serial-console` CLI extension). Boot diagnostics is already enabled.
+  - **Azure Bastion**: add an `AzureBastionSubnet` (/26 or larger) to `GLB-TestApp-VNET` and deploy Bastion there; with a VNet of /24 or smaller there is no room, so pick a larger `GLBTestAppVnetAddress`.
+  - **Run Command**, to run a command without signing in: `az vm run-command invoke -g <rg> -n GLB-TestApp-VM --command-id RunShellScript --scripts "systemctl status testapp"`.
+  - To set or reset the password: `az vm user update -g <rg> -n GLB-TestApp-VM -u azureuser -p <new password>`.
+  
+  The VM has no outbound internet access (the test VNet has no NAT), so `apt` doesn't work from it.
 - **Its address space:** set *Test application VNet address space* in the portal (shown under the checkbox), or pass `GLBTestAppVnetAddress=<CIDR>` (/8 to /29). The firewall rules don't depend on it.
 - **Opt out:** uncheck the box in the portal, or pass `DeployGLBTestApp=false`. The firewall pair is deployed alone, with no rules, ready for your own application.
 
@@ -170,7 +177,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `scenarioOption` | `TwoNics` | `TwoNics`, `Active-Active` or `GatewayLoadBalancer` |
 | `virtualMachineName` | *(required)* | Firewall VM name. Active-Active and GatewayLoadBalancer append `-Primary` and `-Secondary` |
 | `virtualMachineSize` | `Standard_B2s` | Must support 2 NICs |
-| `OpnSensePassword` | `opnsense` | Root password for the WebGUI and SSH (8–72 characters). In Active-Active it is also the HA sync password |
+| `OpnSensePassword` | `opnsense` | Root password for the WebGUI and SSH (8–72 characters). In Active-Active and GatewayLoadBalancer it is also the HA sync password, and the [GLB test VM](#glb-test-app)'s `azureuser` password when it has 3 of lowercase, uppercase, digit and special character |
 | `ManagementSourceIP` | `*` | Public IP or CIDR allowed to reach the WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the Windows VM. `*` allows any source. If you publish your own service on TCP 443 or 22 through the firewall, keep `*` or add an NSG rule for it |
 | `OpnVersion` | `26.7` | OPNsense series to install. Must be 26.7 or later ([why](#known-limitations)) |
 | `AcceptFreeBSDTerms` | `true` | Accept the FreeBSD image terms during deployment (needs subscription-scope rights) |
@@ -196,6 +203,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `gatewayLoadBalancerFrontendId` | GatewayLoadBalancer: frontend IP configuration ID to chain your load balancer or public IP to |
 | `gatewayLoadBalancerFrontendIP` | GatewayLoadBalancer: Gateway LB frontend IP (VXLAN remote endpoint) |
 | `glbTestAppUrl` | GatewayLoadBalancer with `DeployGLBTestApp`: URL of the test app, served through the firewalls |
+| `glbTestAppLogin` | GatewayLoadBalancer with `DeployGLBTestApp`: [how to sign in](#glb-test-app) to the test VM (`azureuser`, and whether it got the OPNsense password or a random one) |
 
 ## After deployment
 
