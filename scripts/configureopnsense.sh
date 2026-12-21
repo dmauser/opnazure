@@ -343,6 +343,10 @@ cd "WALinuxAgent-${WA_LINUX_VERSION}/" || die "WALinuxAgent source folder not fo
 python3 setup.py install --register-service --lnx-distro=freebsd --force || die "WALinuxAgent install failed."
 cd ..
 [ -x /etc/rc.d/waagent ] && [ -f /etc/waagent.conf ] || die "WALinuxAgent rc script or waagent.conf missing after install."
+# setup.py writes /etc/waagent.conf, but on FreeBSD the agent reads
+# /usr/local/etc/waagent.conf (the image's package, removed by the bootstrap,
+# provided it); without it the daemon exits at start ("Missing configuration").
+mv /etc/waagent.conf /usr/local/etc/waagent.conf || die "Failed to move waagent.conf."
 # setup.py does not enable the service on FreeBSD; the image's rc.conf does.
 # Set it explicitly (OPNsense's rc.freebsd reads /etc/rc.conf at every boot).
 sysrc waagent_enable=YES
@@ -357,7 +361,7 @@ if [ -n "$PYTHON3_BIN" ] && [ ! -e /usr/local/bin/python ]; then
     log "Symlink created: /usr/local/bin/python -> ${PYTHON3_BIN}"
 fi
 
-sed -i "" 's/ResourceDisk.EnableSwap=y/ResourceDisk.EnableSwap=n/' /etc/waagent.conf
+sed -i "" 's/ResourceDisk.EnableSwap=y/ResourceDisk.EnableSwap=n/' /usr/local/etc/waagent.conf
 
 log "Installing waagent actions configuration..."
 fetch_or_die "${OPN_SCRIPT_URI}actions_waagent.conf"
