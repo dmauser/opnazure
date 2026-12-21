@@ -1,0 +1,183 @@
+name: Deployment test (reusable)
+# One end-to-end deployment test: deploy one scenario into a new resource group,
+# wait for OPNsense, log in to every firewall's WebGUI with a random password,
+# check that the default password 'opnsense' is rejected, check the Gateway Load
+# Balancer (GatewayLoadBalancer), and always delete the resource group.
+#
+# Called by deploymentChecker.yml (manual, any branch) and weeklyDeploymentTest.yml
+# (scheduled, master). The caller grants `id-token: write` and passes the secrets
+# (`secrets: inherit`): AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID for
+# an Entra app with GitHub federated credentials (OIDC) and Contributor on the
+# subscription (the template accepts the FreeBSD image terms).
+#
+# On failure, the Custom Script extension output of every VM is uploaded as the
+# artifact failure-<scenario>-<vnet>; the weekly test turns it into an issue.
+
+on:
+  workflow_call:
+    inputs:
+      scenario:
+        description: TwoNics, Active-Active or GatewayLoadBalancer
+        type: string
+        required: true
+      vnet:
+        description: new or existing
+        type: string
+        required: true
+      template:
+        description: Template to deploy (bicep/main.bicep or ARM/main.json)
+        type: string
+        default: bicep/main.bicep
+      parameters:
+        description: Parameter file
+        type: string
+        default: bicep/main.parameters.json
+      script-ref:
+        description: Branch whose scripts/ the VM downloads (OpnScriptURI). Empty = the template's default (master).
+        type: string
+        default: ""
+      rg-prefix:
+        description: Resource group name prefix
+        type: string
+        default: opnazure-check
+      purpose-tag:
+        description: Value of the resource group's purpose tag
+        type: string
+        default: opnazure-ci-test
+
+env:
+  LOCATION: eastus
+  VM_NAME: OPNsense
+  VNET: OPN-VNET
+  UNTRUSTED_SUBNET: Untrusted-Subnet
+  TRUSTED_SUBNET: Trusted-Subnet
+  SCENARIO: ${{ inputs.scenario }}
+  VNET_MODE: ${{ inputs.vnet }}
+  RG: ${{ inputs.rg-prefix }}-${{ github.run_id }}-${{ inputs.scenario }}-${{ inputs.vnet }}
+
+jobs:
+  test:
+    name: Deploy and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Generate the OPNsense password
+        run: |
+          PW="Ci$(openssl rand -hex 12)!"
+          echo "::add-mask::$PW"
+          echo "OPN_PASSWORD=$PW" >> "$GITHUB_ENV"
+
+      - name: Create resource group
+        run: |
+          az group create -n "$RG" -l "$LOCATION" --tags purpose="${{ inputs.purpose-tag }}" run="${{ github.run_id }}" -o none
+
+      - name: Create existing VNet
+        if: inputs.vnet == 'existing'
+        run: |
+          az network vnet create -g "$RG" -n "$VNET" --address-prefixes 10.0.0.0/16 -o none
+          az network vnet subnet create -g "$RG" --vnet-name "$VNET" -n "$UNTRUSTED_SUBNET" --address-prefixes 10.0.0.0/24 -o none
+          az network vnet subnet create -g "$RG" --vnet-name "$VNET" -n "$TRUSTED_SUBNET" --address-prefixes 10.0.1.0/24 -o none
+
+      - name: Deploy template
+        env:
+          TEMPLATE: ${{ inputs.template }}
+          PARAMETERS: ${{ inputs.parameters }}
+          SCRIPT_REF: ${{ inputs.script-ref }}
+        run: |
+          EXTRA=()
+          # Pass the custom password only when the template supports it, so older
+          # templates still work (they keep 'opnsense').
+          if grep -q "OpnSensePassword" "$TEMPLATE"; then
+            EXTRA+=(OpnSensePassword="$OPN_PASSWORD")
+          else
+            echo "OPN_PASSWORD=opnsense" >> "$GITHUB_ENV"
+            echo "::warning::Template has no OpnSensePassword parameter; testing the default password."
+          fi
+          # The VM downloads its scripts from OpnScriptURI: point it at the branch under test.
+          if [ -n "$SCRIPT_REF" ]; then
+            EXTRA+=(OpnScriptURI="https://raw.githubusercontent.com/${{ github.repository }}/${SCRIPT_REF}/scripts/")
+            echo "Scripts from: $SCRIPT_REF"
+          fi
+          az deployment group create -g "$RG" -n deployment-test \
+            -f "$TEMPLATE" -p "@$PARAMETERS" \
+            -p scenarioOption="$SCENARIO" existingvirtualNetwork="$VNET_MODE" \
+               virtualMachineName="$VM_NAME" virtualNetworkName="$VNET" \
+               existingUntrustedSubnetName="$UNTRUSTED_SUBNET" existingTrustedSubnetName="$TRUSTED_SUBNET" \
+               DeployWindows=false "${EXTRA[@]}" \
+            --query properties.provisioningState -o tsv
+
+      - name: Record the FreeBSD image version
+        if: always()
+        run: |
+          for vm in $(az vm list -g "$RG" --query "[].name" -o tsv); do
+            ver=$(az vm show -g "$RG" -n "$vm" --query "join(':', [storageProfile.imageReference.offer, storageProfile.imageReference.sku, storageProfile.imageReference.exactVersion])" -o tsv)
+            echo "- $SCENARIO ($VNET_MODE VNet), $vm: \`$ver\`" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Show extension output on failure
+        if: failure()
+        run: |
+          mkdir -p failure
+          out="failure/$SCENARIO-$VNET_MODE.txt"
+          echo "## $SCENARIO ($VNET_MODE VNet)" > "$out"
+          for vm in $(az vm list -g "$RG" --query "[].name" -o tsv); do
+            msg=$(az vm get-instance-view -g "$RG" -n "$vm" \
+              --query "instanceView.extensions[0].statuses[0].message" -o tsv 2>/dev/null || true)
+            echo "::group::$vm"; echo "$msg"; echo "::endgroup::"
+            printf '%s: %s\n' "$vm" "$(echo "$msg" | tail -c 1500)" >> "$out"
+            if echo "$msg" | grep -q "No module named 'imp'"; then
+              echo "::error title=Custom Script extension broken::$vm: the extension needs Python < 3.12 and the FreeBSD image now ships a newer Python. See the README section 'Custom Script extension broken'."
+              echo "EXTENSION_PYTHON_BREAK" >> "$out"
+            fi
+          done
+
+      - name: Upload failure details
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-${{ inputs.scenario }}-${{ inputs.vnet }}
+          path: failure/
+          retention-days: 30
+
+      - name: Check WebGUI login
+        run: |
+          PIP=$(az network public-ip show -g "$RG" -n "$VM_NAME-PublicIP" --query ipAddress -o tsv)
+          if [ "$SCENARIO" = "TwoNics" ]; then
+            URLS="https://$PIP"
+          else
+            URLS="https://$PIP:50443 https://$PIP:50444"
+          fi
+          # Waits for the reboot into OPNsense (two logins 2 minutes apart within
+          # 20 minutes per URL), then checks that 'opnsense' is rejected.
+          python3 .github/scripts/check_webgui.py --reject-default "$OPN_PASSWORD" $URLS
+
+      - name: Check Gateway Load Balancer
+        if: inputs.scenario == 'GatewayLoadBalancer'
+        run: |
+          # Gateway SKU, frontend at the 4th address of the trusted subnet (10.0.1.4),
+          # both VXLAN tunnel interfaces and the two firewalls in the backend pool.
+          az network lb show -g "$RG" -n Gateway-LoadBalance \
+            --query "{sku:sku.name, frontendIP:frontendIPConfigurations[0].privateIPAddress, tunnels:backendAddressPools[0].tunnelInterfaces[].join(':', [type, to_string(identifier), to_string(port)]), backends:length(backendAddressPools[0].backendIPConfigurations)}" \
+            -o json | tee glb.json
+          python3 - <<'PY'
+          import json, sys
+          g = json.load(open('glb.json'))
+          ok = (g['sku'] == 'Gateway' and g['frontendIP'] == '10.0.1.4' and g['backends'] == 2
+                and sorted(g['tunnels']) == ['External:801:10801', 'Internal:800:10800'])
+          print('OK: Gateway Load Balancer as expected' if ok else '::error::Gateway Load Balancer not as expected')
+          sys.exit(0 if ok else 1)
+          PY
+
+      - name: Delete resource group
+        if: always()
+        run: |
+          az group delete -n "$RG" -y --no-wait || true
