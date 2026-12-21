@@ -7,6 +7,8 @@ param TempPassword string
 param virtualMachineSize string
 param nsgId string
 param Location string = resourceGroup().location
+@sys.description('Tags per resource type, for example {"Microsoft.Compute/virtualMachines": {...}}.')
+param tagsByType object = {}
 
 var trustedNicName = '${virtualMachineName}-NIC'
 
@@ -19,12 +21,14 @@ module trustedNic '../vnet/nic.bicep' = {
     publicIPId: publicIPId
     enableIPForwarding: false
     nsgId: nsgId
+    tags: tagsByType[?'Microsoft.Network/networkInterfaces'] ?? {}
   }
 }
 
 resource windows11 'Microsoft.Compute/virtualMachines@2023-07-01' = {
   name: virtualMachineName
   location: Location
+  tags: tagsByType[?'Microsoft.Compute/virtualMachines'] ?? {}
   properties: {
     osProfile: {
       computerName: virtualMachineName

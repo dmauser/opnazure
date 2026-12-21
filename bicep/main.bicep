@@ -10,6 +10,44 @@ param scenarioOption string = 'TwoNics'
 @sys.description('VM size, please choose a size which allow 2 NICs.')
 param virtualMachineSize string = 'Standard_B2s'
 
+@sys.description('Place the OPNsense VMs in availability zones: TwoNics in zone 1; Active-Active and GatewayLoadBalancer Primary in zone 1 and Secondary in zone 2. The OPNsense public IP is made zone-redundant. The region and VM size must support availability zones. The load balancers are zone-redundant either way.')
+param UseAvailabilityZones bool = false
+
+@sys.description('OS disk type of the OPNsense VMs. Premium_LRS (default) needs a size with premium storage support (an "s" in the name, for example Standard_B2s or Standard_D2as_v5).')
+@allowed([
+  'Premium_LRS'
+  'StandardSSD_LRS'
+  'Standard_LRS'
+])
+param OsDiskType string = 'Premium_LRS'
+
+@sys.description('Enable accelerated networking on the OPNsense NICs (SR-IOV; FreeBSD attaches the Mellanox or MANA virtual function under the same hn interfaces). Needs a size with 4 or more vCPUs that supports it (for example Standard_D4as_v5): 2 vCPU sizes allow it on only one NIC (the deployment fails), and B-series v1 does not support it.')
+param EnableAcceleratedNetworking bool = false
+
+@sys.description('OPNsense public IP: new (default) creates one; existing uses existingPublicIPId (Standard SKU, static, same region, not in use). TwoNics only: setupOnly creates one for the setup (which downloads OPNsense from the internet) and detaches it from the firewall when the setup is done, leaving the firewall without a public IP (the detached IP stays in the resource group until you delete it: see output setupPublicIPDeleteCommand); none never creates one, so the untrusted subnet must already have outbound internet access (NAT gateway, or a route to a firewall that allows it), or the setup fails. Without a public IP the WebGUI is reachable only from the VNet.')
+@allowed([
+  'new'
+  'existing'
+  'setupOnly'
+  'none'
+])
+param PublicIPOption string = 'new'
+
+@sys.description('Name of the public IP created when PublicIPOption is new or setupOnly. Empty (default) = <virtualMachineName>-PublicIP, or <virtualMachineName>-SetupPublicIP for setupOnly.')
+param PublicIPName string = ''
+
+@sys.description('Resource ID of the public IP to use when PublicIPOption is existing.')
+param existingPublicIPId string = ''
+
+@sys.description('Tags applied to every resource the template creates.')
+param Tags object = {}
+
+@sys.description('Tags per resource type, as the portal\'s tag control returns them ({"Microsoft.Compute/virtualMachines": {...}, ...}); merged over Tags.')
+param TagsByResource object = {}
+
+@sys.description('Deploy the OPNsense VMs as Azure Spot VMs, for labs and tests: much cheaper, but Azure can evict (deallocate) them at any time, both HA members included. Spot does not support B-series sizes: a B-series virtualMachineSize is replaced by Standard_D2as_v5. Needs a subscription type that offers Spot (EA, pay-as-you-go, sponsored or CSP).')
+param UseSpotInstances bool = false
+
 @sys.description('OPN NVA Manchine Name')
 param virtualMachineName string
 
@@ -110,6 +148,25 @@ var freebsdImage = {
   sku: '15_1-release-amd64-gen2-zfs'
 }
 var TempUsername = 'azureuser'
+var tagTypes = [
+  'Microsoft.Compute/virtualMachines'
+  'Microsoft.Network/networkInterfaces'
+  'Microsoft.Network/publicIPAddresses'
+  'Microsoft.Network/loadBalancers'
+  'Microsoft.Network/networkSecurityGroups'
+  'Microsoft.Network/virtualNetworks'
+  'Microsoft.Network/routeTables'
+]
+var tagsByType = toObject(tagTypes, t => t, t => union(Tags, TagsByResource[?t] ?? {}))
+var setupOnlyPublicIP = PublicIPOption == 'setupOnly'
+var createPublicIP = PublicIPOption == 'new' || setupOnlyPublicIP
+// No public IP on the firewall once the deployment is done.
+var noFirewallPublicIP = PublicIPOption == 'none' || setupOnlyPublicIP
+var useExistingPublicIP = PublicIPOption == 'existing'
+// split() of an empty ID would fail even when unused, so give it a placeholder.
+var existingPublicIPParts = split(useExistingPublicIP ? existingPublicIPId : '/subscriptions/none/resourceGroups/none/providers/Microsoft.Network/publicIPAddresses/none', '/')
+// Spot VMs can't be B-series: use a 2 vCPU, 2 NIC D-series size instead.
+var firewallVmSize = UseSpotInstances && startsWith(toLower(virtualMachineSize), 'standard_b') ? 'Standard_D2as_v5' : virtualMachineSize
 var OpnSensePasswordB64 = base64(OpnSensePassword)
 
 // GLB test app VM: it signs in as azureuser with OpnSensePassword when Azure accepts
@@ -126,7 +183,7 @@ var untrustedSubnetName = 'Untrusted-Subnet'
 var trustedSubnetName = 'Trusted-Subnet'
 var VMOPNsensePrimaryName = '${virtualMachineName}-Primary'
 var VMOPNsenseSecondaryName = '${virtualMachineName}-Secondary'
-var publicIPAddressName = '${virtualMachineName}-PublicIP'
+var publicIPAddressName = !empty(PublicIPName) ? PublicIPName : setupOnlyPublicIP ? '${virtualMachineName}-SetupPublicIP' : '${virtualMachineName}-PublicIP'
 var networkSecurityGroupName = '${virtualMachineName}-NSG'
 var externalLoadBalanceName = 'External-LoadBalance'
 var externalLoadBalanceFIPConfName = 'FW'
@@ -243,6 +300,7 @@ var managementRules = restrictManagement ? [
 module nsgopnsense 'modules/vnet/nsg.bicep' = {
   name: networkSecurityGroupName
   params: {
+    tags: tagsByType['Microsoft.Network/networkSecurityGroups']
     Location: Location
     nsgName: networkSecurityGroupName
     securityRules: concat(managementRules, [
@@ -280,6 +338,7 @@ module nsgopnsense 'modules/vnet/nsg.bicep' = {
 module vnet 'modules/vnet/vnet.bicep' = if(useexistingvirtualNetwork == false) {
   name: virtualNetworkName
   params: {
+    tags: tagsByType['Microsoft.Network/virtualNetworks']
     location: Location
     vnetAddressSpace: VNETAddress
     vnetName: virtualNetworkName
@@ -320,11 +379,17 @@ module vnet 'modules/vnet/vnet.bicep' = if(useexistingvirtualNetwork == false) {
 }
 
 // Create OPNsense Public IP
-module publicip 'modules/vnet/publicip.bicep' = {
+module publicip 'modules/vnet/publicip.bicep' = if (createPublicIP) {
   name: publicIPAddressName
   params: {
+    tags: tagsByType['Microsoft.Network/publicIPAddresses']
     location: Location
     publicipName: publicIPAddressName
+    zones: UseAvailabilityZones ? [
+      '1'
+      '2'
+      '3'
+    ] : []
     publicipproperties: {
       publicIPAllocationMethod: 'Static'
     }
@@ -332,6 +397,28 @@ module publicip 'modules/vnet/publicip.bicep' = {
       name: PublicIPAddressSku
       tier: 'Regional'
     }
+  }
+}
+
+// Existing OPNsense public IP (PublicIPOption = existing)
+resource existingPublicIP 'Microsoft.Network/publicIPAddresses@2023-05-01' existing = if (useExistingPublicIP) {
+  name: existingPublicIPParts[8]
+  scope: resourceGroup(existingPublicIPParts[2], existingPublicIPParts[4])
+}
+var fwPublicIPId = createPublicIP ? publicip!.outputs.publicipId : useExistingPublicIP ? existingPublicIPId : ''
+var fwPublicIPAddress = createPublicIP ? publicip!.outputs.publicipAddress : useExistingPublicIP ? existingPublicIP!.properties.ipAddress : ''
+
+// Unsupported combinations fail at validation, before anything is created.
+module checkPublicIPNone 'modules/checks/fail.bicep' = if (isHAPair && noFirewallPublicIP) {
+  name: 'check-public-ip'
+  params: {
+    message: any('${scenarioOption}: PublicIPOption ${PublicIPOption} is only supported with TwoNics: Active-Active and GatewayLoadBalancer need a public IP for the external load balancer.')
+  }
+}
+module checkExistingPublicIPId 'modules/checks/fail.bicep' = if (useExistingPublicIP && length(split(existingPublicIPId, '/')) != 9) {
+  name: 'check-existing-public-ip'
+  params: {
+    message: any('existingPublicIPId "${existingPublicIPId}": PublicIPOption existing needs existingPublicIPId: the resource ID of a Standard public IP (/subscriptions/.../resourceGroups/.../providers/Microsoft.Network/publicIPAddresses/<name>).')
   }
 }
 
@@ -352,6 +439,7 @@ resource windowsvmsubnet 'Microsoft.Network/virtualNetworks/subnets@2023-05-01' 
 module elb 'modules/vnet/lb.bicep' = if(isHAPair){
   name: externalLoadBalanceName
   params: {
+    tags: tagsByType['Microsoft.Network/loadBalancers']
     Location: Location
     lbName: externalLoadBalanceName
     frontendIPConfigurations: [
@@ -359,7 +447,7 @@ module elb 'modules/vnet/lb.bicep' = if(isHAPair){
         name: externalLoadBalanceFIPConfName
         properties: {
           publicIPAddress: {
-            id: publicip.outputs.publicipId
+            id: fwPublicIPId
           }
         }
       }
@@ -457,6 +545,7 @@ module elb 'modules/vnet/lb.bicep' = if(isHAPair){
 module ilb 'modules/vnet/lb.bicep' = if(scenarioOption == 'Active-Active'){
   name: internalLoadBalanceName
   params: {
+    tags: tagsByType['Microsoft.Network/loadBalancers']
     Location: Location
     lbName: internalLoadBalanceName
     frontendIPConfigurations: [
@@ -534,6 +623,7 @@ module glbAddresses 'modules/vnet/glb-addresses.bicep' = if (isGLB) {
 module glb 'modules/vnet/lb.bicep' = if (isGLB) {
   name: gatewayLoadBalanceName
   params: {
+    tags: tagsByType['Microsoft.Network/loadBalancers']
     Location: Location
     lbName: gatewayLoadBalanceName
     skuName: 'Gateway'
@@ -621,6 +711,7 @@ module glb 'modules/vnet/lb.bicep' = if (isGLB) {
 module glbTestApp 'modules/glb/testapp.bicep' = if (deployGLBTestApp) {
   name: 'GLB-TestApp'
   params: {
+    tagsByType: tagsByType
     Location: Location
     gatewayLoadBalancerFrontendId: resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', gatewayLoadBalanceName, gatewayLoadBalanceFIPConfName)
     adminPassword: glbTestAppUsesOpnSensePassword ? OpnSensePassword : TempPassword
@@ -636,6 +727,9 @@ module glbTestApp 'modules/glb/testapp.bicep' = if (deployGLBTestApp) {
 module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(isHAPair){
   name: VMOPNsenseSecondaryName
   params: {
+    tagsByType: tagsByType
+    osDiskType: OsDiskType
+    acceleratedNetworking: EnableAcceleratedNetworking
     Location: Location
     ShellScriptObj: {
       OpnScriptURI: OpnScriptURI
@@ -644,13 +738,13 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(isHAPair){
       OpnType: isGLB ? 'GLB-Secondary' : 'Secondary'
       TrustedSubnetName: '${virtualNetworkName}/${useexistingvirtualNetwork ? existingTrustedSubnetName : trustedSubnetName}'
       WindowsSubnetName: deployWindowsVM ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
-      publicIPAddress: publicip.outputs.publicipAddress
+      publicIPAddress: fwPublicIPAddress
       opnSenseSecondarytrustedNicIP: ''
-      OpnSensePasswordB64: OpnSensePasswordB64
       LocalIP: isGLB ? glbAddresses!.outputs.secondaryTrustedIP : ''
       GLBIP: isGLB ? glbAddresses!.outputs.glbFrontendIP : ''
       GLBTestApp: deployGLBTestApp ? '1' : '0'
     }
+    OpnSensePasswordB64: OpnSensePasswordB64
     trustedNicPrivateIP: isGLB ? glbAddresses!.outputs.secondaryTrustedIP : ''
     OPNScriptURI: OpnScriptURI
     ShellScriptName: ShellScriptName
@@ -661,7 +755,9 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(isHAPair){
     trustedSubnetId: trustedSubnet.id
     untrustedSubnetId: untrustedSubnet.id
     virtualMachineName: VMOPNsenseSecondaryName
-    virtualMachineSize: virtualMachineSize
+    virtualMachineSize: firewallVmSize
+    zone: UseAvailabilityZones ? '2' : ''
+    useSpot: UseSpotInstances
     nsgId: nsgopnsense.outputs.nsgID
     ExternalLoadBalancerBackendAddressPoolId: isHAPair ? elb!.outputs.backendAddressPools[0].id : ''
     InternalLoadBalancerBackendAddressPoolId: isActiveActive ? ilb!.outputs.backendAddressPools[0].id : isGLB ? glb!.outputs.backendAddressPools[0].id : ''
@@ -680,6 +776,9 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(isHAPair){
 module opnSensePrimary 'modules/VM/opnsense.bicep' = if(isHAPair){
   name: VMOPNsensePrimaryName
   params: {
+    tagsByType: tagsByType
+    osDiskType: OsDiskType
+    acceleratedNetworking: EnableAcceleratedNetworking
     Location: Location
     ShellScriptObj: {
       OpnScriptURI: OpnScriptURI
@@ -688,13 +787,13 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(isHAPair){
       OpnType: isGLB ? 'GLB-Primary' : 'Primary'
       TrustedSubnetName: '${virtualNetworkName}/${useexistingvirtualNetwork ? existingTrustedSubnetName : trustedSubnetName}'
       WindowsSubnetName: deployWindowsVM ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
-      publicIPAddress: publicip.outputs.publicipAddress
+      publicIPAddress: fwPublicIPAddress
       opnSenseSecondarytrustedNicIP: isHAPair ? opnSenseSecondary!.outputs.trustedNicIP : ''
-      OpnSensePasswordB64: OpnSensePasswordB64
       LocalIP: isGLB ? glbAddresses!.outputs.primaryTrustedIP : ''
       GLBIP: isGLB ? glbAddresses!.outputs.glbFrontendIP : ''
       GLBTestApp: deployGLBTestApp ? '1' : '0'
     }
+    OpnSensePasswordB64: OpnSensePasswordB64
     trustedNicPrivateIP: isGLB ? glbAddresses!.outputs.primaryTrustedIP : ''
     OPNScriptURI: OpnScriptURI
     ShellScriptName: ShellScriptName
@@ -705,7 +804,9 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(isHAPair){
     trustedSubnetId: trustedSubnet.id
     untrustedSubnetId: untrustedSubnet.id
     virtualMachineName: VMOPNsensePrimaryName
-    virtualMachineSize: virtualMachineSize
+    virtualMachineSize: firewallVmSize
+    zone: UseAvailabilityZones ? '1' : ''
+    useSpot: UseSpotInstances
     nsgId: nsgopnsense.outputs.nsgID
     ExternalLoadBalancerBackendAddressPoolId: isHAPair ? elb!.outputs.backendAddressPools[0].id : ''
     InternalLoadBalancerBackendAddressPoolId: isActiveActive ? ilb!.outputs.backendAddressPools[0].id : isGLB ? glb!.outputs.backendAddressPools[0].id : ''
@@ -721,6 +822,9 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(isHAPair){
 module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNics'){
   name: '${virtualMachineName}-TwoNics'
   params: {
+    tagsByType: tagsByType
+    osDiskType: OsDiskType
+    acceleratedNetworking: EnableAcceleratedNetworking
     Location: Location
     ShellScriptObj: {
       OpnScriptURI: OpnScriptURI
@@ -731,8 +835,8 @@ module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNi
       WindowsSubnetName: deployWindowsVM ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
       publicIPAddress: ''
       opnSenseSecondarytrustedNicIP: ''
-      OpnSensePasswordB64: OpnSensePasswordB64
     }
+    OpnSensePasswordB64: OpnSensePasswordB64
     OPNScriptURI: OpnScriptURI
     ShellScriptName: ShellScriptName
     TempPassword: TempPassword
@@ -742,8 +846,10 @@ module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNi
     trustedSubnetId: trustedSubnet.id
     untrustedSubnetId: untrustedSubnet.id
     virtualMachineName: virtualMachineName
-    virtualMachineSize: virtualMachineSize
-    publicIPId: publicip.outputs.publicipId
+    virtualMachineSize: firewallVmSize
+    zone: UseAvailabilityZones ? '1' : ''
+    useSpot: UseSpotInstances
+    publicIPId: fwPublicIPId
     nsgId: nsgopnsense.outputs.nsgID
   }
   dependsOn: [
@@ -753,10 +859,28 @@ module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNi
   ]
 }
 
+// PublicIPOption setupOnly: once the setup has run (the extension is part of the
+// VM module), redeploy the untrusted NIC without the public IP. Same NIC settings
+// as in modules/VM/opnsense.bicep; its private IP is pinned so it can't change.
+module detachSetupPublicIP 'modules/vnet/nic.bicep' = if (scenarioOption == 'TwoNics' && setupOnlyPublicIP) {
+  name: 'detach-setup-public-ip'
+  params: {
+    Location: Location
+    nicName: '${virtualMachineName}-Untrusted-NIC'
+    subnetId: untrustedSubnet.id
+    enableIPForwarding: true
+    nsgId: nsgopnsense.outputs.nsgID
+    privateIPAddress: opnSenseTwoNics!.outputs.untrustedNicIP
+    tags: tagsByType['Microsoft.Network/networkInterfaces']
+    enableAcceleratedNetworking: EnableAcceleratedNetworking
+  }
+}
+
 // Windows11 Client Resources
 module nsgwinvm 'modules/vnet/nsg.bicep' = if (deployWindowsVM) {
   name: winvmnetworkSecurityGroupName
   params: {
+    tags: tagsByType['Microsoft.Network/networkSecurityGroups']
     Location: Location
     nsgName: winvmnetworkSecurityGroupName
     securityRules: [
@@ -798,6 +922,7 @@ module nsgwinvm 'modules/vnet/nsg.bicep' = if (deployWindowsVM) {
 module winvmpublicip 'modules/vnet/publicip.bicep' = if (deployWindowsVM) {
   name: winvmpublicipName
   params: {
+    tags: tagsByType['Microsoft.Network/publicIPAddresses']
     location: Location
     publicipName: winvmpublicipName
     publicipproperties: {
@@ -818,6 +943,7 @@ module winvmpublicip 'modules/vnet/publicip.bicep' = if (deployWindowsVM) {
 module winvmroutetable 'modules/vnet/routetable.bicep' = if (deployWindowsVM) {
   name: winvmroutetablename
   params: {
+    tags: tagsByType['Microsoft.Network/routeTables']
     location: Location
     rtName: winvmroutetablename
   }
@@ -847,6 +973,7 @@ module winvmroutetableroutes 'modules/vnet/routetableroutes.bicep' = if (deployW
 module winvm 'modules/VM/windows11-vm.bicep' = if (deployWindowsVM) {
   name: winvmName
   params: {
+    tagsByType: tagsByType
     Location: Location
     nsgId: nsgwinvm!.outputs.nsgID
     publicIPId: winvmpublicip!.outputs.publicipId
@@ -864,13 +991,20 @@ module winvm 'modules/VM/windows11-vm.bicep' = if (deployWindowsVM) {
 }
 
 // Outputs
-output publicIPAddress string = publicip.outputs.publicipAddress
+output publicIPAddress string = setupOnlyPublicIP ? '' : fwPublicIPAddress
 output opnSenseWebGuiUrls array = isHAPair ? [
-  'https://${publicip.outputs.publicipAddress}:50443'
-  'https://${publicip.outputs.publicipAddress}:50444'
+  'https://${fwPublicIPAddress}:50443'
+  'https://${fwPublicIPAddress}:50444'
 ] : [
-  'https://${publicip.outputs.publicipAddress}'
+  // PublicIPOption none or setupOnly: only reachable from the VNet, on the untrusted NIC.
+  'https://${noFirewallPublicIP ? opnSenseTwoNics!.outputs.untrustedNicIP : fwPublicIPAddress}'
 ]
+@sys.description('Security reminders for this deployment (empty when there are none).')
+output securityReminders string = trim('${OpnSensePassword == 'opnsense' ? 'The root password is the default opnsense: change it now in System > Access > Users. ' : ''}${ManagementSourceIP == '*' && !noFirewallPublicIP ? 'The WebGUI and SSH are open to the whole internet: redeploy with ManagementSourceIP set to your IP, or restrict them in the NSG ${networkSecurityGroupName}. ' : ''}')
+@sys.description('How to open the OPNsense WebGUI after the deployment, in one sentence.')
+output opnSenseWebGuiAccess string = isHAPair ? 'Primary: https://${fwPublicIPAddress}:50443, Secondary: https://${fwPublicIPAddress}:50444. Sign in as root with your OPNsense password (opnsense if you did not set one).' : noFirewallPublicIP ? 'The firewall has no public IP: from a jump box in this VNet (or a peered one), open https://${opnSenseTwoNics!.outputs.untrustedNicIP}. Sign in as root with your OPNsense password (opnsense if you did not set one).' : 'Open https://${fwPublicIPAddress} and sign in as root with your OPNsense password (opnsense if you did not set one).'
+@sys.description('PublicIPOption setupOnly only: the setup public IP is detached from the firewall but still exists (and is billed). Delete it with this command.')
+output setupPublicIPDeleteCommand string = setupOnlyPublicIP ? 'az network public-ip delete -g ${resourceGroup().name} -n ${publicIPAddressName}' : ''
 output trustedNextHopIP string = isActiveActive ? ilb!.outputs.frontendIP.privateIPAddress : scenarioOption == 'TwoNics' ? opnSenseTwoNics!.outputs.trustedNicIP : ''
 @sys.description('GatewayLoadBalancer only: frontend IP configuration ID to chain a consumer Standard LB frontend or VM public IP to (az network lb frontend-ip update --gateway-lb <id>).')
 output gatewayLoadBalancerFrontendId string = isGLB ? resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', gatewayLoadBalanceName, gatewayLoadBalanceFIPConfName) : ''
@@ -878,5 +1012,7 @@ output gatewayLoadBalancerFrontendId string = isGLB ? resourceId('Microsoft.Netw
 output glbTestAppUrl string = deployGLBTestApp ? glbTestApp!.outputs.url : ''
 @sys.description('GatewayLoadBalancer with DeployGLBTestApp only: how to sign in to the test app VM (GLB-TestApp-VM): its user name and which password it got.')
 output glbTestAppLogin string = !deployGLBTestApp ? '' : glbTestAppUsesOpnSensePassword ? 'azureuser, with the OPNsense password (OpnSensePassword). No public IP: use Serial Console or Bastion.' : 'azureuser, with a random password: the OPNsense password does not meet the Azure Linux password rules. Set one with: az vm user update -g ${resourceGroup().name} -n GLB-TestApp-VM -u azureuser -p <password>'
+@sys.description('Size of the OPNsense VMs (virtualMachineSize, or Standard_D2as_v5 when UseSpotInstances replaces a B-series size).')
+output firewallVmSize string = firewallVmSize
 @sys.description('GatewayLoadBalancer only: GLB frontend IP (VXLAN remote endpoint of both NVAs).')
 output gatewayLoadBalancerFrontendIP string = isGLB ? glbAddresses!.outputs.glbFrontendIP : ''
