@@ -34,6 +34,9 @@
 # $13 = ConfigURI        Optional base URI for the config XML templates (default:
 #                        OPNScriptURI). Arguments 10-12 are passed, empty for
 #                        non-GLB roles, whenever this one is.
+# $14 = RunCommand       1 (default) = set up Azure Run Command support (Linux binary
+#                        compatibility for the RunCommandLinux extension), 0 = skip it.
+#                        The template only passes it (and empty 10-13 before it) for 0.
 # For GLB-Primary, $8 is the GLB-Secondary's trusted IP (HA sync peer). New
 # arguments are only ever appended, so older templates keep working.
 
@@ -54,6 +57,7 @@ case "$OPN_CONFIG_URI" in
     */) ;;
     *) OPN_CONFIG_URI="${OPN_CONFIG_URI}/" ;;
 esac
+RUN_COMMAND="${14:-1}"
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 log() {
@@ -63,7 +67,7 @@ log() {
 # ── Input Validation ──────────────────────────────────────────────────────────
 if [ -z "$OPN_SCRIPT_URI" ] || [ -z "$OPN_VERSION" ] || [ -z "$WA_LINUX_VERSION" ] || [ -z "$ROLE" ]; then
     echo "ERROR: Missing required parameters."
-    echo "Usage: $0 <OPNScriptURI> <OpnVersion> <WALinuxVersion> <Primary|Secondary|TwoNics> <TrustedGateway> <WindowsVMSubnet> [ELBVip] [SecondaryIP] [PasswordB64]"
+    echo "Usage: $0 <OPNScriptURI> <OpnVersion> <WALinuxVersion> <Primary|Secondary|TwoNics|GLB-Primary|GLB-Secondary> <TrustedGateway> <WindowsVMSubnet> [ELBVip] [SecondaryIP] [PasswordB64] [LocalIP] [GLBIP] [GLBTestApp 1|0] [RunCommand 1|0]"
     exit 1
 fi
 
@@ -124,6 +128,11 @@ case "$ROLE" in
         echo "ERROR: Invalid role '${ROLE}'. Must be Primary, Secondary, TwoNics, GLB-Primary or GLB-Secondary."
         exit 1
         ;;
+esac
+
+case "$RUN_COMMAND" in
+    0|1) ;;
+    *) die "Invalid RunCommand '${RUN_COMMAND}' (argument 14): must be 1 or 0." ;;
 esac
 
 # ── Password Handling ─────────────────────────────────────────────────────────
@@ -342,20 +351,75 @@ else
     log "WARNING: no pinned checksum for WALinuxAgent ${WA_LINUX_VERSION}; installing it unverified."
 fi
 tar -xzf "v${WA_LINUX_VERSION}.tar.gz" || die "Failed to extract WALinuxAgent."
+# The bootstrap removed every FreeBSD package and OPNsense does not ship
+# setuptools, which setup.py needs: install it for OPNsense's python3
+# (e.g. py313-setuptools). Without it nothing is installed and the VM agent
+# never starts under OPNsense ("VM Agent is unresponsive").
+# dmidecode: the agent reads the VM ID with it. Without it, after the reboot the
+# agent decides the VM ID changed, clears its state and re-runs this Custom
+# Script extension, which fails on OPNsense's Python 3.13 and stays
+# "transitioning" forever, so every later VM operation (run-command,
+# extension set) hangs in "Updating".
+PY_FLAVOR=$(python3 -c 'import sys; print("py%d%d" % sys.version_info[:2])') || die "python3 not found after the bootstrap."
+pkg install -y "${PY_FLAVOR}-setuptools" dmidecode || die "Failed to install ${PY_FLAVOR}-setuptools and dmidecode."
 cd "WALinuxAgent-${WA_LINUX_VERSION}/" || die "WALinuxAgent source folder not found."
-python3 setup.py install --register-service --lnx-distro=freebsd --force
+python3 setup.py install --register-service --lnx-distro=freebsd --force || die "WALinuxAgent install failed."
 cd ..
+[ -x /etc/rc.d/waagent ] && [ -f /etc/waagent.conf ] || die "WALinuxAgent rc script or waagent.conf missing after install."
+# setup.py writes /etc/waagent.conf, but on FreeBSD the agent reads
+# /usr/local/etc/waagent.conf (the image's package, removed by the bootstrap,
+# provided it); without it the daemon exits at start ("Missing configuration").
+mv /etc/waagent.conf /usr/local/etc/waagent.conf || die "Failed to move waagent.conf."
+# setup.py does not enable the service on FreeBSD; the image's rc.conf does.
+# Set it explicitly (OPNsense's rc.freebsd reads /etc/rc.conf at every boot).
+sysrc waagent_enable=YES
 
 # Create /usr/local/bin/python symlink pointing at the installed python3 binary.
 # Detected dynamically so it remains correct if the python3 minor version changes.
 log "Configuring python symlink for waagent..."
-PYTHON3_BIN=$(ls /usr/local/bin/python3.* 2>/dev/null | grep -v '\.py$' | sort -V | tail -1)
+# Only match the interpreter (python3.13), not python3.13-config, which sorts last.
+PYTHON3_BIN=$(ls /usr/local/bin/python3.* 2>/dev/null | grep -E '/python3\.[0-9]+$' | sort -V | tail -1)
 if [ -n "$PYTHON3_BIN" ] && [ ! -e /usr/local/bin/python ]; then
     ln -s "$PYTHON3_BIN" /usr/local/bin/python
     log "Symlink created: /usr/local/bin/python -> ${PYTHON3_BIN}"
 fi
 
-sed -i "" 's/ResourceDisk.EnableSwap=y/ResourceDisk.EnableSwap=n/' /etc/waagent.conf
+sed -i "" 's/ResourceDisk.EnableSwap=y/ResourceDisk.EnableSwap=n/' /usr/local/etc/waagent.conf
+
+# ── Azure Run Command (optional, EnableRunCommand / argument 14) ──────────────
+# Run Command (az vm run-command) uses the RunCommandLinux extension, a Linux
+# binary: enable FreeBSD's Linux ABI (rc.d/linux loads linux64, sets the ELF
+# fallback brand and mounts linprocfs). Its bash shim also uses GNU
+# 'date --utc --iso-8601=seconds' and 'readlink -f' on a file that does not
+# exist yet, so wrappers first in the agent's PATH translate those.
+if [ "$RUN_COMMAND" = "1" ]; then
+    log "Enabling Linux binary compatibility for Run Command..."
+    sysrc linux_enable=YES
+    mkdir -p /usr/local/libexec/waagent-compat
+    cat > /usr/local/libexec/waagent-compat/date <<'EOL'
+#!/bin/sh
+# GNU date compatibility for Linux extension scripts started by waagent
+case "$*" in
+    *--iso-8601=seconds*) exec /bin/date -u +%Y-%m-%dT%H:%M:%S+00:00 ;;
+esac
+exec /bin/date "$@"
+EOL
+    cat > /usr/local/libexec/waagent-compat/readlink <<'EOL'
+#!/bin/sh
+# GNU 'readlink -f': also resolves a path whose last component does not exist
+if [ "$1" = "-f" ] && [ $# -eq 2 ]; then
+    /bin/realpath "$2" 2>/dev/null && exit 0
+    _d=$(/bin/realpath "$(dirname "$2")") || exit 1
+    echo "${_d%/}/$(basename "$2")"
+    exit 0
+fi
+exec /usr/bin/readlink "$@"
+EOL
+    chmod +x /usr/local/libexec/waagent-compat/date /usr/local/libexec/waagent-compat/readlink
+    sysrc waagent_env="PATH=/usr/local/libexec/waagent-compat:/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin"
+else
+    log "Run Command support not requested (EnableRunCommand=false): skipping Linux binary compatibility."
+fi
 
 log "Installing waagent actions configuration..."
 fetch_or_die "${OPN_SCRIPT_URI}actions_waagent.conf"
