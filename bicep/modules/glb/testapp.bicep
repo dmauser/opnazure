@@ -1,0 +1,229 @@
+// GatewayLoadBalancer scenario: optional test application (the "consumer").
+//
+// An Ubuntu VM serving a small web page on TCP 80 behind its own Standard public
+// load balancer, in its own VNet. The load balancer frontend is chained to the
+// Gateway Load Balancer, so every packet to and from the app goes through the
+// OPNsense pair in VXLAN. The firewalls get pass rules for it (TCP 80 in on
+// glbext, any in on glbint), so the app answers right after deployment.
+//
+// The web server is Python's http.server started by cloud-init: nothing is
+// downloaded, so the VM needs no outbound internet access.
+
+param Location string = resourceGroup().location
+@sys.description('Frontend IP configuration ID of the Gateway Load Balancer to chain to.')
+param gatewayLoadBalancerFrontendId string
+@sys.description('Admin password of the Ubuntu VM (no SSH is exposed: the VM has no public IP and the NSG only allows TCP 80).')
+@secure()
+param adminPassword string
+param namePrefix string = 'GLB-TestApp'
+param vnetAddress string = '10.100.0.0/16'
+param subnetAddress string = '10.100.0.0/24'
+param vmSize string = 'Standard_B1s'
+
+var lbName = '${namePrefix}-LoadBalance'
+
+var cloudInit = '''#cloud-config
+write_files:
+  - path: /etc/systemd/system/testapp.service
+    content: |
+      [Unit]
+      Description=OPNsense Gateway Load Balancer test app
+      After=network-online.target
+      [Service]
+      ExecStart=/usr/bin/python3 -m http.server 80 --directory /var/www/testapp
+      Restart=always
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - mkdir -p /var/www/testapp
+  - echo "<html><body><h1>OPNsense Gateway Load Balancer test app</h1><p>Served by $(hostname). This request passed through the OPNsense firewalls in VXLAN.</p></body></html>" > /var/www/testapp/index.html
+  - systemctl daemon-reload
+  - systemctl enable --now testapp.service
+'''
+
+resource nsg 'Microsoft.Network/networkSecurityGroups@2023-05-01' = {
+  name: '${namePrefix}-NSG'
+  location: Location
+  properties: {
+    securityRules: [
+      {
+        name: 'Allow-HTTP'
+        properties: {
+          priority: 100
+          direction: 'Inbound'
+          access: 'Allow'
+          protocol: 'Tcp'
+          sourceAddressPrefix: 'Internet'
+          sourcePortRange: '*'
+          destinationAddressPrefix: '*'
+          destinationPortRange: '80'
+        }
+      }
+    ]
+  }
+}
+
+resource vnet 'Microsoft.Network/virtualNetworks@2023-05-01' = {
+  name: '${namePrefix}-VNET'
+  location: Location
+  properties: {
+    addressSpace: {
+      addressPrefixes: [
+        vnetAddress
+      ]
+    }
+    subnets: [
+      {
+        name: 'App-Subnet'
+        properties: {
+          addressPrefix: subnetAddress
+          networkSecurityGroup: {
+            id: nsg.id
+          }
+        }
+      }
+    ]
+  }
+}
+
+resource pip 'Microsoft.Network/publicIPAddresses@2023-05-01' = {
+  name: '${namePrefix}-PublicIP'
+  location: Location
+  sku: {
+    name: 'Standard'
+  }
+  properties: {
+    publicIPAllocationMethod: 'Static'
+  }
+}
+
+resource lb 'Microsoft.Network/loadBalancers@2023-05-01' = {
+  name: lbName
+  location: Location
+  sku: {
+    name: 'Standard'
+  }
+  properties: {
+    frontendIPConfigurations: [
+      {
+        name: 'frontend'
+        properties: {
+          publicIPAddress: {
+            id: pip.id
+          }
+          // Chaining: traffic to and from this frontend goes through the Gateway LB.
+          gatewayLoadBalancer: {
+            id: gatewayLoadBalancerFrontendId
+          }
+        }
+      }
+    ]
+    backendAddressPools: [
+      {
+        name: 'app'
+      }
+    ]
+    probes: [
+      {
+        name: 'http'
+        properties: {
+          protocol: 'Tcp'
+          port: 80
+          intervalInSeconds: 5
+          numberOfProbes: 2
+        }
+      }
+    ]
+    loadBalancingRules: [
+      {
+        name: 'http'
+        properties: {
+          frontendIPConfiguration: {
+            id: resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', lbName, 'frontend')
+          }
+          backendAddressPool: {
+            id: resourceId('Microsoft.Network/loadBalancers/backendAddressPools', lbName, 'app')
+          }
+          probe: {
+            id: resourceId('Microsoft.Network/loadBalancers/probes', lbName, 'http')
+          }
+          protocol: 'Tcp'
+          frontendPort: 80
+          backendPort: 80
+          disableOutboundSnat: true
+        }
+      }
+    ]
+  }
+}
+
+resource nic 'Microsoft.Network/networkInterfaces@2023-05-01' = {
+  name: '${namePrefix}-NIC'
+  location: Location
+  properties: {
+    ipConfigurations: [
+      {
+        name: 'ipconfig1'
+        properties: {
+          subnet: {
+            id: vnet.properties.subnets[0].id
+          }
+          privateIPAllocationMethod: 'Dynamic'
+          loadBalancerBackendAddressPools: [
+            {
+              id: lb.properties.backendAddressPools[0].id
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
+
+resource vm 'Microsoft.Compute/virtualMachines@2023-07-01' = {
+  name: '${namePrefix}-VM'
+  location: Location
+  properties: {
+    hardwareProfile: {
+      vmSize: vmSize
+    }
+    osProfile: {
+      computerName: toLower('${namePrefix}-VM')
+      adminUsername: 'azureuser'
+      adminPassword: adminPassword
+      customData: base64(cloudInit)
+      linuxConfiguration: {
+        disablePasswordAuthentication: false
+      }
+    }
+    storageProfile: {
+      imageReference: {
+        publisher: 'Canonical'
+        offer: 'ubuntu-24_04-lts'
+        sku: 'server'
+        version: 'latest'
+      }
+      osDisk: {
+        createOption: 'FromImage'
+        managedDisk: {
+          storageAccountType: 'Standard_LRS'
+        }
+      }
+    }
+    networkProfile: {
+      networkInterfaces: [
+        {
+          id: nic.id
+        }
+      ]
+    }
+    diagnosticsProfile: {
+      bootDiagnostics: {
+        enabled: true
+      }
+    }
+  }
+}
+
+output url string = 'http://${pip.properties.ipAddress}/'
+output publicIPAddress string = pip.properties.ipAddress

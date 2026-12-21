@@ -29,6 +29,8 @@
 # $9 = PasswordB64       Base64-encoded OPNsense admin password (optional, default: opnsense)
 # $10 = LocalIP          GLB roles only: this NVA's trusted NIC IP = local VXLAN endpoint
 # $11 = GLBIP            GLB roles only: Gateway Load Balancer frontend IP = VXLAN remote endpoint
+# $12 = GLBTestApp       GLB roles only: 1 = keep the test app pass rules (TCP 80 in on glbext,
+#                        any in on glbint), anything else = remove them (default deny)
 # For GLB-Primary, $8 is the GLB-Secondary's trusted IP (HA sync peer). New
 # arguments are only ever appended, so older templates keep working.
 
@@ -43,6 +45,7 @@ SECONDARY_IP="${8:-}"
 OPN_PASSWORD_B64="${9:-}"
 LOCAL_IP="${10:-}"
 GLB_IP="${11:-}"
+GLB_TESTAPP="${12:-0}"
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 log() {
@@ -287,6 +290,12 @@ elif [ "$ROLE" = "GLB-Primary" ] || [ "$ROLE" = "GLB-Secondary" ]; then
     if [ "$ROLE" = "GLB-Primary" ]; then
         sed -i "" "s/xxx\.xxx\.xxx\.xxx/${SECONDARY_IP}/g" "$GLB_XML"
         replace_ha_sync_password "$GLB_XML" "$OPN_PASSWORD"
+    fi
+    if [ "$GLB_TESTAPP" = "1" ]; then
+        log "GLB: keeping the test app firewall rules (TCP 80 in on glbext, any in on glbint)."
+    else
+        sed -i "" '/GLB-TESTAPP-RULES-BEGIN/,/GLB-TESTAPP-RULES-END/d' "$GLB_XML"
+        log "GLB: no test app, removed its firewall rules (default deny)."
     fi
     check_placeholders "$GLB_XML"
     cp "$GLB_XML" /usr/local/etc/config.xml || die "Failed to install config.xml"

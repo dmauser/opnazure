@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "11692462525037864026"
+      "templateHash": "10589422302406684681"
     }
   },
   "parameters": {
@@ -166,6 +166,13 @@
         "description": "In case of deploying Windows in a New VNet this will be the Windows VM Subnet Address Space"
       }
     },
+    "DeployGLBTestApp": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "GatewayLoadBalancer only: also deploy a test application (Ubuntu web server behind its own Standard public load balancer, in its own VNet 10.100.0.0/16) chained to the Gateway Load Balancer, and add firewall rules that let HTTP (TCP 80) reach it. Ignored for the other scenarios."
+      }
+    },
     "ManagementSourceIP": {
       "type": "string",
       "defaultValue": "*",
@@ -225,6 +232,7 @@
     "isGLB": "[equals(parameters('scenarioOption'), 'GatewayLoadBalancer')]",
     "isHAPair": "[or(variables('isActiveActive'), variables('isGLB'))]",
     "deployWindowsVM": "[and(parameters('DeployWindows'), not(variables('isGLB')))]",
+    "deployGLBTestApp": "[and(variables('isGLB'), parameters('DeployGLBTestApp'))]",
     "gatewayLoadBalanceName": "Gateway-LoadBalance",
     "gatewayLoadBalanceFIPConfName": "FW",
     "gatewayLoadBalanceBAPName": "OPNSense",
@@ -1198,6 +1206,295 @@
       ]
     },
     {
+      "condition": "[variables('deployGLBTestApp')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "GLB-TestApp",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "Location": {
+            "value": "[parameters('Location')]"
+          },
+          "gatewayLoadBalancerFrontendId": {
+            "value": "[resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', variables('gatewayLoadBalanceName'), variables('gatewayLoadBalanceFIPConfName'))]"
+          },
+          "adminPassword": {
+            "value": "[parameters('TempPassword')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "13509210517468221030"
+            }
+          },
+          "parameters": {
+            "Location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]"
+            },
+            "gatewayLoadBalancerFrontendId": {
+              "type": "string",
+              "metadata": {
+                "description": "Frontend IP configuration ID of the Gateway Load Balancer to chain to."
+              }
+            },
+            "adminPassword": {
+              "type": "securestring",
+              "metadata": {
+                "description": "Admin password of the Ubuntu VM (no SSH is exposed: the VM has no public IP and the NSG only allows TCP 80)."
+              }
+            },
+            "namePrefix": {
+              "type": "string",
+              "defaultValue": "GLB-TestApp"
+            },
+            "vnetAddress": {
+              "type": "string",
+              "defaultValue": "10.100.0.0/16"
+            },
+            "subnetAddress": {
+              "type": "string",
+              "defaultValue": "10.100.0.0/24"
+            },
+            "vmSize": {
+              "type": "string",
+              "defaultValue": "Standard_B1s"
+            }
+          },
+          "variables": {
+            "lbName": "[format('{0}-LoadBalance', parameters('namePrefix'))]",
+            "cloudInit": "#cloud-config\nwrite_files:\n  - path: /etc/systemd/system/testapp.service\n    content: |\n      [Unit]\n      Description=OPNsense Gateway Load Balancer test app\n      After=network-online.target\n      [Service]\n      ExecStart=/usr/bin/python3 -m http.server 80 --directory /var/www/testapp\n      Restart=always\n      [Install]\n      WantedBy=multi-user.target\nruncmd:\n  - mkdir -p /var/www/testapp\n  - echo \"<html><body><h1>OPNsense Gateway Load Balancer test app</h1><p>Served by $(hostname). This request passed through the OPNsense firewalls in VXLAN.</p></body></html>\" > /var/www/testapp/index.html\n  - systemctl daemon-reload\n  - systemctl enable --now testapp.service\n"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Network/networkSecurityGroups",
+              "apiVersion": "2023-05-01",
+              "name": "[format('{0}-NSG', parameters('namePrefix'))]",
+              "location": "[parameters('Location')]",
+              "properties": {
+                "securityRules": [
+                  {
+                    "name": "Allow-HTTP",
+                    "properties": {
+                      "priority": 100,
+                      "direction": "Inbound",
+                      "access": "Allow",
+                      "protocol": "Tcp",
+                      "sourceAddressPrefix": "Internet",
+                      "sourcePortRange": "*",
+                      "destinationAddressPrefix": "*",
+                      "destinationPortRange": "80"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "type": "Microsoft.Network/virtualNetworks",
+              "apiVersion": "2023-05-01",
+              "name": "[format('{0}-VNET', parameters('namePrefix'))]",
+              "location": "[parameters('Location')]",
+              "properties": {
+                "addressSpace": {
+                  "addressPrefixes": [
+                    "[parameters('vnetAddress')]"
+                  ]
+                },
+                "subnets": [
+                  {
+                    "name": "App-Subnet",
+                    "properties": {
+                      "addressPrefix": "[parameters('subnetAddress')]",
+                      "networkSecurityGroup": {
+                        "id": "[resourceId('Microsoft.Network/networkSecurityGroups', format('{0}-NSG', parameters('namePrefix')))]"
+                      }
+                    }
+                  }
+                ]
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/networkSecurityGroups', format('{0}-NSG', parameters('namePrefix')))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Network/publicIPAddresses",
+              "apiVersion": "2023-05-01",
+              "name": "[format('{0}-PublicIP', parameters('namePrefix'))]",
+              "location": "[parameters('Location')]",
+              "sku": {
+                "name": "Standard"
+              },
+              "properties": {
+                "publicIPAllocationMethod": "Static"
+              }
+            },
+            {
+              "type": "Microsoft.Network/loadBalancers",
+              "apiVersion": "2023-05-01",
+              "name": "[variables('lbName')]",
+              "location": "[parameters('Location')]",
+              "sku": {
+                "name": "Standard"
+              },
+              "properties": {
+                "frontendIPConfigurations": [
+                  {
+                    "name": "frontend",
+                    "properties": {
+                      "publicIPAddress": {
+                        "id": "[resourceId('Microsoft.Network/publicIPAddresses', format('{0}-PublicIP', parameters('namePrefix')))]"
+                      },
+                      "gatewayLoadBalancer": {
+                        "id": "[parameters('gatewayLoadBalancerFrontendId')]"
+                      }
+                    }
+                  }
+                ],
+                "backendAddressPools": [
+                  {
+                    "name": "app"
+                  }
+                ],
+                "probes": [
+                  {
+                    "name": "http",
+                    "properties": {
+                      "protocol": "Tcp",
+                      "port": 80,
+                      "intervalInSeconds": 5,
+                      "numberOfProbes": 2
+                    }
+                  }
+                ],
+                "loadBalancingRules": [
+                  {
+                    "name": "http",
+                    "properties": {
+                      "frontendIPConfiguration": {
+                        "id": "[resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', variables('lbName'), 'frontend')]"
+                      },
+                      "backendAddressPool": {
+                        "id": "[resourceId('Microsoft.Network/loadBalancers/backendAddressPools', variables('lbName'), 'app')]"
+                      },
+                      "probe": {
+                        "id": "[resourceId('Microsoft.Network/loadBalancers/probes', variables('lbName'), 'http')]"
+                      },
+                      "protocol": "Tcp",
+                      "frontendPort": 80,
+                      "backendPort": 80,
+                      "disableOutboundSnat": true
+                    }
+                  }
+                ]
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/publicIPAddresses', format('{0}-PublicIP', parameters('namePrefix')))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Network/networkInterfaces",
+              "apiVersion": "2023-05-01",
+              "name": "[format('{0}-NIC', parameters('namePrefix'))]",
+              "location": "[parameters('Location')]",
+              "properties": {
+                "ipConfigurations": [
+                  {
+                    "name": "ipconfig1",
+                    "properties": {
+                      "subnet": {
+                        "id": "[reference(resourceId('Microsoft.Network/virtualNetworks', format('{0}-VNET', parameters('namePrefix'))), '2023-05-01').subnets[0].id]"
+                      },
+                      "privateIPAllocationMethod": "Dynamic",
+                      "loadBalancerBackendAddressPools": [
+                        {
+                          "id": "[reference(resourceId('Microsoft.Network/loadBalancers', variables('lbName')), '2023-05-01').backendAddressPools[0].id]"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/loadBalancers', variables('lbName'))]",
+                "[resourceId('Microsoft.Network/virtualNetworks', format('{0}-VNET', parameters('namePrefix')))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Compute/virtualMachines",
+              "apiVersion": "2023-07-01",
+              "name": "[format('{0}-VM', parameters('namePrefix'))]",
+              "location": "[parameters('Location')]",
+              "properties": {
+                "hardwareProfile": {
+                  "vmSize": "[parameters('vmSize')]"
+                },
+                "osProfile": {
+                  "computerName": "[toLower(format('{0}-VM', parameters('namePrefix')))]",
+                  "adminUsername": "azureuser",
+                  "adminPassword": "[parameters('adminPassword')]",
+                  "customData": "[base64(variables('cloudInit'))]",
+                  "linuxConfiguration": {
+                    "disablePasswordAuthentication": false
+                  }
+                },
+                "storageProfile": {
+                  "imageReference": {
+                    "publisher": "Canonical",
+                    "offer": "ubuntu-24_04-lts",
+                    "sku": "server",
+                    "version": "latest"
+                  },
+                  "osDisk": {
+                    "createOption": "FromImage",
+                    "managedDisk": {
+                      "storageAccountType": "Standard_LRS"
+                    }
+                  }
+                },
+                "networkProfile": {
+                  "networkInterfaces": [
+                    {
+                      "id": "[resourceId('Microsoft.Network/networkInterfaces', format('{0}-NIC', parameters('namePrefix')))]"
+                    }
+                  ]
+                },
+                "diagnosticsProfile": {
+                  "bootDiagnostics": {
+                    "enabled": true
+                  }
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/networkInterfaces', format('{0}-NIC', parameters('namePrefix')))]"
+              ]
+            }
+          ],
+          "outputs": {
+            "url": {
+              "type": "string",
+              "value": "[format('http://{0}/', reference(resourceId('Microsoft.Network/publicIPAddresses', format('{0}-PublicIP', parameters('namePrefix'))), '2023-05-01').ipAddress)]"
+            },
+            "publicIPAddress": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Network/publicIPAddresses', format('{0}-PublicIP', parameters('namePrefix'))), '2023-05-01').ipAddress]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', variables('gatewayLoadBalanceName'))]"
+      ]
+    },
+    {
       "condition": "[variables('isHAPair')]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
@@ -1223,7 +1520,8 @@
               "opnSenseSecondarytrustedNicIP": "",
               "OpnSensePasswordB64": "[variables('OpnSensePasswordB64')]",
               "LocalIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.secondaryTrustedIP.value, '')]",
-              "GLBIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.glbFrontendIP.value, '')]"
+              "GLBIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.glbFrontendIP.value, '')]",
+              "GLBTestApp": "[if(variables('deployGLBTestApp'), '1', '0')]"
             }
           },
           "trustedNicPrivateIP": "[if(variables('isGLB'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.secondaryTrustedIP.value), createObject('value', ''))]",
@@ -1271,7 +1569,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "15955398454960762138"
+              "templateHash": "1116885814690464460"
             }
           },
           "parameters": {
@@ -1406,7 +1704,7 @@
                 "autoUpgradeMinorVersion": false,
                 "settings": {},
                 "protectedSettings": {
-                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"{12}''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('ShellScriptObj').OpnSensePasswordB64, if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''))))]"
+                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"{12}''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('ShellScriptObj').OpnSensePasswordB64, if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\" \"{2}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBTestApp'), '0'))))]"
                 }
               },
               "dependsOn": [
@@ -1733,7 +2031,8 @@
               "opnSenseSecondarytrustedNicIP": "[if(variables('isHAPair'), reference(resourceId('Microsoft.Resources/deployments', variables('VMOPNsenseSecondaryName')), '2025-04-01').outputs.trustedNicIP.value, '')]",
               "OpnSensePasswordB64": "[variables('OpnSensePasswordB64')]",
               "LocalIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.primaryTrustedIP.value, '')]",
-              "GLBIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.glbFrontendIP.value, '')]"
+              "GLBIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.glbFrontendIP.value, '')]",
+              "GLBTestApp": "[if(variables('deployGLBTestApp'), '1', '0')]"
             }
           },
           "trustedNicPrivateIP": "[if(variables('isGLB'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.primaryTrustedIP.value), createObject('value', ''))]",
@@ -1781,7 +2080,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "15955398454960762138"
+              "templateHash": "1116885814690464460"
             }
           },
           "parameters": {
@@ -1916,7 +2215,7 @@
                 "autoUpgradeMinorVersion": false,
                 "settings": {},
                 "protectedSettings": {
-                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"{12}''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('ShellScriptObj').OpnSensePasswordB64, if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''))))]"
+                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"{12}''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('ShellScriptObj').OpnSensePasswordB64, if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\" \"{2}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBTestApp'), '0'))))]"
                 }
               },
               "dependsOn": [
@@ -2289,7 +2588,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "15955398454960762138"
+              "templateHash": "1116885814690464460"
             }
           },
           "parameters": {
@@ -2424,7 +2723,7 @@
                 "autoUpgradeMinorVersion": false,
                 "settings": {},
                 "protectedSettings": {
-                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"{12}''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('ShellScriptObj').OpnSensePasswordB64, if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''))))]"
+                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"{12}''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('ShellScriptObj').OpnSensePasswordB64, if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\" \"{2}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBTestApp'), '0'))))]"
                 }
               },
               "dependsOn": [
@@ -3307,6 +3606,13 @@
         "description": "GatewayLoadBalancer only: frontend IP configuration ID to chain a consumer Standard LB frontend or VM public IP to (az network lb frontend-ip update --gateway-lb <id>)."
       },
       "value": "[if(variables('isGLB'), resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', variables('gatewayLoadBalanceName'), variables('gatewayLoadBalanceFIPConfName')), '')]"
+    },
+    "glbTestAppUrl": {
+      "type": "string",
+      "metadata": {
+        "description": "GatewayLoadBalancer with DeployGLBTestApp only: URL of the test application (through the firewalls)."
+      },
+      "value": "[if(variables('deployGLBTestApp'), reference(resourceId('Microsoft.Resources/deployments', 'GLB-TestApp'), '2025-04-01').outputs.url.value, '')]"
     },
     "gatewayLoadBalancerFrontendIP": {
       "type": "string",
