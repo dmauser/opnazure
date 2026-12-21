@@ -78,6 +78,8 @@ Debugging a failed deployment: `az vm boot-diagnostics get-boot-log -g <rg> -n <
 
 Changes to firewall rules, interfaces, or HA settings usually need to be made consistently in the three non-GLB XML files (and the two GLB ones where relevant).
 
+Firewall rules are in the MVC model only (`<OPNsense><Firewall><Filter version="1.0.6">`: `rules` = filter rules, `snatrules` = outbound NAT), so they are editable in Firewall > Rules; the legacy `<filter>` and `<nat><outbound>` sections hold no rules (outbound `<mode>` stays there). Field names and order follow what OPNsense's own migration (Firewall > Rules > Migration) writes; UUIDs are fixed. A port in an outbound NAT rule needs protocol `tcp`/`udp`, or OPNsense drops it. The GLB test app rules sit between the `GLB-TESTAPP-RULES-BEGIN/END` comments inside `<rules>`. CI (`check_webgui.py --no-legacy-rules`) fails if a deployed firewall still has legacy rules. HA sync already covers MVC rules (`synchronizerules`, `synchronizenat`).
+
 In all five XMLs, `LAN_GW` is defined in the `<OPNsense><Gateways>` model (not the legacy `<gateways>` section) with the fixed UUID `5b142ae1-9ba0-4bfb-965b-297850755fa0`, which the base64 `<dashboard>` Gateways widget references. A legacy entry is migrated with a random UUID and the widget then only shows `WAN_DHCP`. Architecture diagrams are `images/*.drawio` (uncompressed draw.io XML) with PNG exports next to them; the README links each to app.diagrams.net.
 
 ### Azure-specific OPNsense quirks (in configureopnsense.sh)

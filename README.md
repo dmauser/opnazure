@@ -350,6 +350,7 @@ Both deployment tests run [`deployment-test.yml`](.github/workflows/deployment-t
 
 ### Dec-2026
 
+- Firewall and outbound NAT rules ship in OPNsense's current rule format, so they are editable in **Firewall > Rules** from the start (no legacy rules to migrate).
 - New **GatewayLoadBalancer** scenario: an OPNsense HA pair behind an Azure Gateway Load Balancer with the VXLAN tunnels, bridge and MTU preconfigured (ported from [azure-gateway-lb](https://github.com/dmauser/azure-gateway-lb)). It deploys a test app chained to the Gateway LB by default, with firewall rules for TCP 80 (`DeployGLBTestApp`), in its own VNet (`GLBTestAppVnetAddress`, default 10.100.0.0/16); the test VM uses the OPNsense password when it meets Azure's rules (output `glbTestAppLogin`).
 - **OPNsense 26.7** is the default, installed on **FreeBSD 15.1** (publisher `freebsd`). Windows management VM updated to Windows 11 25H2.
 - New `ManagementSourceIP` parameter restricts the WebGUI, SSH and the Windows VM's RDP to your IP.

@@ -159,7 +159,7 @@ jobs:
           fi
           # Waits for the reboot into OPNsense (two logins 2 minutes apart within
           # 20 minutes per URL), then checks that 'opnsense' is rejected.
-          python3 .github/scripts/check_webgui.py --reject-default "$OPN_PASSWORD" $URLS
+          python3 .github/scripts/check_webgui.py --reject-default --no-legacy-rules "$OPN_PASSWORD" $URLS
 
       - name: Check Gateway Load Balancer
         if: inputs.scenario == 'GatewayLoadBalancer'
