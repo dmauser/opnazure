@@ -119,22 +119,6 @@
           "label": "Firewall",
           "elements": [
             {
-              "name": "regionApi",
-              "type": "Microsoft.Solutions.ArmApiControl",
-              "request": {
-                "method": "GET",
-                "path": "[concat(steps('basics').resourceScope.subscription.id,'/locations?api-version=2022-12-01')]"
-              }
-            },
-            {
-              "name": "quotaApi",
-              "type": "Microsoft.Solutions.ArmApiControl",
-              "request": {
-                "method": "GET",
-                "path": "[concat(steps('basics').resourceScope.subscription.id,'/providers/Microsoft.Compute/locations/',steps('basics').resourceScope.location.name,'/usages?api-version=2023-07-01')]"
-              }
-            },
-            {
               "name": "vm",
               "type": "Microsoft.Common.Section",
               "label": "Virtual machine",
@@ -472,7 +456,7 @@
                   "type": "Microsoft.Common.CheckBox",
                   "label": "Availability zones",
                   "defaultValue": false,
-                  "toolTip": "TwoNics: zone 1. Active-Active and Gateway Load Balancer: Primary in zone 1, Secondary in zone 2, so one zone failure leaves one firewall running. The OPNsense public IP is made zone-redundant. The region and the VM size must support availability zones.",
+                  "toolTip": "TwoNics: zone 1. Active-Active and Gateway Load Balancer: Primary in zone 1, Secondary in zone 2, so one zone failure leaves one firewall running. The OPNsense public IP is made zone-redundant. The region and the VM size must support availability zones. Regions with zones: https://learn.microsoft.com/azure/reliability/availability-zones-region-support",
                   "constraints": {},
                   "visible": true
                 },
@@ -502,24 +486,6 @@
                     "icon": "Warning",
                     "text": "Spot VMs can be evicted at any time and are not for production. With a B-series size selected, Standard_D2as_v5 is used instead. Eviction rates and prices per size and region: Azure portal > Virtual machines > Create > Azure Spot instance > See historical pricing and eviction rates.",
                     "uri": "https://learn.microsoft.com/azure/virtual-machines/spot-vms"
-                  }
-                }
-              ]
-            },
-            {
-              "name": "zonesCheck",
-              "type": "Microsoft.Common.Section",
-              "label": "",
-              "visible": "[and(steps('firewall').availability.UseAvailabilityZones, empty(first(map(filter(steps('firewall').regionApi.value, (l) => equals(l.name, steps('basics').resourceScope.location.name)), (l) => l.availabilityZoneMappings))))]",
-              "elements": [
-                {
-                  "name": "zonesWarn",
-                  "type": "Microsoft.Common.InfoBox",
-                  "visible": true,
-                  "options": {
-                    "icon": "Error",
-                    "text": "[concat('The region ',steps('basics').resourceScope.location.name,' has no availability zones: untick Availability zones, or pick a region that has them.')]",
-                    "uri": "https://learn.microsoft.com/azure/reliability/availability-zones-region-support"
                   }
                 }
               ]
@@ -1078,24 +1044,6 @@
                   "options": {
                     "icon": "Warning",
                     "text": "With * the WebGUI and SSH are open to the whole internet. Enter your public IP (for example 203.0.113.10/32) to allow only it."
-                  }
-                }
-              ]
-            },
-            {
-              "name": "quotaCheck",
-              "type": "Microsoft.Common.Section",
-              "label": "",
-              "visible": "[less(sub(first(filter(steps('firewall').quotaApi.value, (u) => equals(u.name.value, 'cores'))).limit, first(filter(steps('firewall').quotaApi.value, (u) => equals(u.name.value, 'cores'))).currentValue), add(if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),2,4),add(if(and(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('addons').glbTestApp.DeployGLBTestApp),1,0),if(and(not(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer')),steps('addons').windows.DeployWindows),4,0))))]",
-              "elements": [
-                {
-                  "name": "quotaWarn",
-                  "type": "Microsoft.Common.InfoBox",
-                  "visible": true,
-                  "options": {
-                    "icon": "Warning",
-                    "text": "[concat('vCPU quota: this subscription has ',string(sub(first(filter(steps('firewall').quotaApi.value, (u) => equals(u.name.value, 'cores'))).limit, first(filter(steps('firewall').quotaApi.value, (u) => equals(u.name.value, 'cores'))).currentValue)),' of ',string(first(filter(steps('firewall').quotaApi.value, (u) => equals(u.name.value, 'cores'))).limit),' regional vCPUs free in ',steps('basics').resourceScope.location.name,', and this deployment needs about ',string(add(if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),2,4),add(if(and(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('addons').glbTestApp.DeployGLBTestApp),1,0),if(and(not(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer')),steps('addons').windows.DeployWindows),4,0)))),' with the default sizes. Request more quota or pick another region, or the deployment fails.')]",
-                    "uri": "https://learn.microsoft.com/azure/quotas/regional-quota-requests"
                   }
                 }
               ]
