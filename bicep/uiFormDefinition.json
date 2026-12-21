@@ -921,7 +921,7 @@
                     "domainNameLabel": "DNS name"
                   },
                   "toolTip": {
-                    "publicIpAddress": "Create a new Standard public IP, or pick an existing Standard static public IP that is not in use. None: no public IP (the WebGUI is reachable only from the VNet, and the untrusted subnet needs its own outbound internet access, for example a NAT gateway).",
+                    "publicIpAddress": "Create a new Standard public IP, or pick an existing Standard static public IP that is not in use. None: the firewall has no public IP after deployment (next section: a temporary IP for the setup, or your own outbound access).",
                     "domainNameLabel": ""
                   },
                   "defaultValue": {
@@ -982,18 +982,50 @@
               "visible": true
             },
             {
-              "name": "pipNoneSection",
+              "name": "setupAccess",
               "type": "Microsoft.Common.Section",
-              "label": "",
+              "label": "Internet access during setup",
               "visible": "[and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),equals(steps('networking').publicAccess.publicIpTwoNics.newOrExistingOrNone,'none'))]",
               "elements": [
                 {
-                  "name": "pipNone",
+                  "name": "setupOutbound",
+                  "type": "Microsoft.Common.OptionsGroup",
+                  "label": "Outbound access for the setup",
+                  "defaultValue": "Temporary public IP, removed after setup (recommended)",
+                  "toolTip": "The setup downloads OPNsense and its packages from the internet, so the firewall needs outbound access while it is installed.",
+                  "constraints": {
+                    "required": true,
+                    "allowedValues": [
+                      {
+                        "label": "Temporary public IP, removed after setup (recommended)",
+                        "value": "setupOnly"
+                      },
+                      {
+                        "label": "I provide outbound access",
+                        "value": "none"
+                      }
+                    ]
+                  },
+                  "visible": true
+                },
+                {
+                  "name": "jumpboxInfo",
                   "type": "Microsoft.Common.InfoBox",
                   "visible": true,
                   "options": {
                     "icon": "Warning",
-                    "text": "No public IP: reach the WebGUI from the VNet (for example over a VPN or Bastion), and make sure the untrusted subnet has outbound internet access, or the setup cannot download OPNsense."
+                    "text": "Jump box required: without a public IP the OPNsense WebGUI (and SSH) can only be reached from inside the VNet, so you need a VM in this VNet or a peered one (a jump box, reached through Azure Bastion, a VPN or its own public IP) to manage the firewall. The Windows management VM add-on can be that jump box. After the deployment, its Outputs (opnSenseWebGuiAccess) give the WebGUI address to open from the jump box.",
+                    "uri": "https://learn.microsoft.com/azure/bastion/bastion-overview"
+                  }
+                },
+                {
+                  "name": "setupInfo",
+                  "type": "Microsoft.Common.InfoBox",
+                  "visible": true,
+                  "options": {
+                    "icon": "[if(equals(steps('networking').setupAccess.setupOutbound,'setupOnly'),'Info','Warning')]",
+                    "text": "[if(equals(steps('networking').setupAccess.setupOutbound,'setupOnly'),concat('A public IP (',steps('firewall').vm.vmName,'-SetupPublicIP) is attached to the untrusted NIC for the setup, then detached when the setup is done. The firewall ends up with no public IP. The detached IP stays in the resource group, and is billed, until you delete it: the deployment output setupPublicIPDeleteCommand has the command.'),'No public IP is created. The untrusted subnet must already reach the internet, through a NAT gateway or a route to a firewall that allows it, or the setup cannot download OPNsense and the deployment fails.')]",
+                    "uri": "https://github.com/dmauser/opnazure#sizing-zones-and-spot"
                   }
                 }
               ]
@@ -1114,7 +1146,7 @@
         "virtualNetworkName": "[if(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('networking').vnet.vnetGatewayLoadBalancer.name,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetActiveActiveWindows.name,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),not(steps('addons').windows.DeployWindows)),steps('networking').vnet.vnetActiveActivenoWindows.name,if(and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetTwoNicsWindows.name,steps('networking').vnet.vnetTwoNicsnoWindows.name))))]",
         "OsDiskType": "[steps('firewall').vm.OsDiskType]",
         "EnableAcceleratedNetworking": "[steps('firewall').vm.EnableAcceleratedNetworking]",
-        "PublicIPOption": "[if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).newOrExistingOrNone]",
+        "PublicIPOption": "[if(and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),equals(steps('networking').publicAccess.publicIpTwoNics.newOrExistingOrNone,'none')),steps('networking').setupAccess.setupOutbound,if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).newOrExistingOrNone)]",
         "PublicIPName": "[if(equals(if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).newOrExistingOrNone,'new'),if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).name,'')]",
         "existingPublicIPId": "[if(equals(if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).newOrExistingOrNone,'existing'),concat('/subscriptions/',steps('basics').resourceScope.subscription.subscriptionId,'/resourceGroups/',if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).resourceGroup,'/providers/Microsoft.Network/publicIPAddresses/',if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).name),'')]",
         "TagsByResource": "[steps('tagsStep').tags]"

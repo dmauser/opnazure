@@ -42,7 +42,7 @@ This template creates a FreeBSD 15.1 VM from the Azure Marketplace and converts 
 2. **Basics:** pick the region and the scenario (*Two NICs*, *Active-Active* or *Gateway Load Balancer*); each shows what it deploys.
 3. **Firewall:** VM name, [size, disk type, accelerated networking](#sizing-zones-and-spot), availability zones or Spot, and the **OPNsense root password**.
 4. **Add-ons:** the Gateway LB [test application](#glb-test-app) (on by default) or the Windows management VM.
-5. **Networking:** a new or existing VNet and subnets, the public IP (new, existing, or none for TwoNics), and your **management source IP**.
+5. **Networking:** a new or existing VNet and subnets, the public IP (new, existing, or none for TwoNics: then a [jump box](#no-public-ip) is needed for the WebGUI), and your **management source IP**.
 6. **Advanced** (script URL, agent version: leave the defaults) and **Tags**, then create.
 7. After about 10 minutes (TwoNics) or 20 minutes (Active-Active, GatewayLoadBalancer), open the WebGUI URL from the deployment outputs and sign in as `root`. With the GatewayLoadBalancer test app, also open `glbTestAppUrl`.
 
@@ -169,6 +169,22 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
 - **Its address space:** set *Test application VNet address space* in the portal (shown under the checkbox), or pass `GLBTestAppVnetAddress=<CIDR>` (/8 to /29). The firewall rules don't depend on it.
 - **Opt out:** uncheck the box in the portal, or pass `DeployGLBTestApp=false`. The firewall pair is deployed alone, with no rules, ready for your own application.
 
+<a id="no-public-ip"></a>
+
+### Firewall without a public IP (TwoNics)
+
+The setup downloads OPNsense and its packages from the internet, so the firewall needs outbound internet access while it is installed. Two options leave it without a public IP afterwards:
+
+| `PublicIPOption` | During setup | After deployment |
+|---|---|---|
+| `setupOnly` (wizard: *None* + *Temporary public IP*, recommended) | A public IP (`<virtualMachineName>-SetupPublicIP`) on the untrusted NIC | Detached from the firewall. It stays in the resource group, and is billed, until you delete it: run the command in the `setupPublicIPDeleteCommand` output |
+| `none` (wizard: *None* + *I provide outbound access*) | No public IP: the untrusted subnet must already reach the internet (a NAT gateway, or a route to a firewall that allows it), or the setup cannot download OPNsense and the deployment fails | No public IP |
+
+> [!IMPORTANT]
+> **You need a jump box.** Without a public IP the WebGUI and SSH are reachable only from inside the VNet (or a peered one), at the untrusted NIC's private IP: the deployment output `opnSenseWebGuiAccess` (portal: the deployment's **Outputs**) gives the address to open. Use a VM there, reached through [Azure Bastion](https://learn.microsoft.com/azure/bastion/bastion-overview), a VPN or its own public IP.
+
+Active-Active and GatewayLoadBalancer always need a public IP, for the external load balancer.
+
 <a id="sizing-zones-and-spot"></a>**Sizing, zones and Spot:**
 
 - **VM size** (`virtualMachineSize`, portal *Virtual machine size*): any x64 size that supports Generation 2 VMs works; the portal lists the recommended ones first and hides ARM64 and Generation 1-only sizes, which the FreeBSD image can't run on. The default `Standard_B2s` is the cheapest for labs. B-series v1 retires in 2028: `Standard_B2s_v2` or `Standard_B2as_v2` are the newer burstable sizes, and D-series sizes (`Standard_D2as_v5`, `Standard_D4as_v5`, …) give steady throughput for production. Check your vCPU quota for the size family.
@@ -189,7 +205,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `UseAvailabilityZones` | `false` | Put the OPNsense VMs in [availability zones](#sizing-zones-and-spot): TwoNics zone 1; HA pairs Primary zone 1, Secondary zone 2. The OPNsense public IP becomes zone-redundant |
 | `OsDiskType` | `Premium_LRS` | OPNsense OS disk: `Premium_LRS`, `StandardSSD_LRS` or `Standard_LRS`. Premium needs a size with premium storage (an `s` in the name) |
 | `EnableAcceleratedNetworking` | `false` | Accelerated networking (SR-IOV) on the OPNsense NICs. The size must support it (most D-series and newer; not B-series v1) |
-| `PublicIPOption` | `new` | OPNsense public IP: `new`, `existing` (set `existingPublicIPId`: Standard, static, unused, same region) or `none` (TwoNics only: WebGUI reachable from the VNet only, and the untrusted subnet needs its own outbound internet access, for example a NAT gateway) |
+| `PublicIPOption` | `new` | OPNsense public IP: `new`, `existing` (set `existingPublicIPId`: Standard, static, unused, same region), or for TwoNics only `setupOnly` (a public IP for the setup, detached afterwards) or `none` (you provide outbound access). Without a public IP you need a **jump box** to reach the WebGUI: see [Firewall without a public IP](#no-public-ip) |
 | `PublicIPName`, `existingPublicIPId` | | Name of a new public IP (default `<virtualMachineName>-PublicIP`), or the resource ID of an existing one |
 | `Tags`, `TagsByResource` | `{}` | Tags for every resource the template creates; `TagsByResource` (what the portal's *Tags* step sends) sets them per resource type and wins over `Tags` |
 | `UseSpotInstances` | `false` | Deploy the OPNsense VMs as [Azure Spot VMs](#sizing-zones-and-spot) (labs and tests only: they can be evicted). A B-series size is replaced by `Standard_D2as_v5` |
@@ -215,6 +231,8 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 |---|---|
 | `publicIPAddress` | Public IP of the firewall (TwoNics) or of the external load balancer (Active-Active, GatewayLoadBalancer) |
 | `opnSenseWebGuiUrls` | WebGUI URL(s) |
+| `opnSenseWebGuiAccess` | How to open the WebGUI, in one sentence (with no public IP: the private address to open from a jump box) |
+| `setupPublicIPDeleteCommand` | `PublicIPOption=setupOnly`: command that deletes the detached setup public IP |
 | `trustedNextHopIP` | IP to use as next hop in your route tables (empty for GatewayLoadBalancer) |
 | `gatewayLoadBalancerFrontendId` | GatewayLoadBalancer: frontend IP configuration ID to chain your load balancer or public IP to |
 | `gatewayLoadBalancerFrontendIP` | GatewayLoadBalancer: Gateway LB frontend IP (VXLAN remote endpoint) |

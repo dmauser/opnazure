@@ -24,15 +24,16 @@ param OsDiskType string = 'Premium_LRS'
 @sys.description('Enable accelerated networking on the OPNsense NICs (SR-IOV; FreeBSD attaches the Mellanox or MANA virtual function under the same hn interfaces). The VM size must support it: most D-series and newer sizes do, B-series v1 does not.')
 param EnableAcceleratedNetworking bool = false
 
-@sys.description('OPNsense public IP: new (default) creates one; existing uses existingPublicIPId (Standard SKU, static, same region, not in use); none deploys without a public IP (TwoNics only: the WebGUI is then reachable only from the VNet, and the untrusted subnet needs its own outbound internet access, for example a NAT gateway, for the setup to download OPNsense).')
+@sys.description('OPNsense public IP: new (default) creates one; existing uses existingPublicIPId (Standard SKU, static, same region, not in use). TwoNics only: setupOnly creates one for the setup (which downloads OPNsense from the internet) and detaches it from the firewall when the setup is done, leaving the firewall without a public IP (the detached IP stays in the resource group until you delete it: see output setupPublicIPDeleteCommand); none never creates one, so the untrusted subnet must already have outbound internet access (NAT gateway, or a route to a firewall that allows it), or the setup fails. Without a public IP the WebGUI is reachable only from the VNet.')
 @allowed([
   'new'
   'existing'
+  'setupOnly'
   'none'
 ])
 param PublicIPOption string = 'new'
 
-@sys.description('Name of the public IP created when PublicIPOption is new. Empty (default) = <virtualMachineName>-PublicIP.')
+@sys.description('Name of the public IP created when PublicIPOption is new or setupOnly. Empty (default) = <virtualMachineName>-PublicIP, or <virtualMachineName>-SetupPublicIP for setupOnly.')
 param PublicIPName string = ''
 
 @sys.description('Resource ID of the public IP to use when PublicIPOption is existing.')
@@ -157,7 +158,10 @@ var tagTypes = [
   'Microsoft.Network/routeTables'
 ]
 var tagsByType = toObject(tagTypes, t => t, t => union(Tags, TagsByResource[?t] ?? {}))
-var createPublicIP = PublicIPOption == 'new'
+var setupOnlyPublicIP = PublicIPOption == 'setupOnly'
+var createPublicIP = PublicIPOption == 'new' || setupOnlyPublicIP
+// No public IP on the firewall once the deployment is done.
+var noFirewallPublicIP = PublicIPOption == 'none' || setupOnlyPublicIP
 var useExistingPublicIP = PublicIPOption == 'existing'
 // split() of an empty ID would fail even when unused, so give it a placeholder.
 var existingPublicIPParts = split(useExistingPublicIP ? existingPublicIPId : '/subscriptions/none/resourceGroups/none/providers/Microsoft.Network/publicIPAddresses/none', '/')
@@ -179,7 +183,7 @@ var untrustedSubnetName = 'Untrusted-Subnet'
 var trustedSubnetName = 'Trusted-Subnet'
 var VMOPNsensePrimaryName = '${virtualMachineName}-Primary'
 var VMOPNsenseSecondaryName = '${virtualMachineName}-Secondary'
-var publicIPAddressName = empty(PublicIPName) ? '${virtualMachineName}-PublicIP' : PublicIPName
+var publicIPAddressName = !empty(PublicIPName) ? PublicIPName : setupOnlyPublicIP ? '${virtualMachineName}-SetupPublicIP' : '${virtualMachineName}-PublicIP'
 var networkSecurityGroupName = '${virtualMachineName}-NSG'
 var externalLoadBalanceName = 'External-LoadBalance'
 var externalLoadBalanceFIPConfName = 'FW'
@@ -405,10 +409,10 @@ var fwPublicIPId = createPublicIP ? publicip!.outputs.publicipId : useExistingPu
 var fwPublicIPAddress = createPublicIP ? publicip!.outputs.publicipAddress : useExistingPublicIP ? existingPublicIP!.properties.ipAddress : ''
 
 // Unsupported combinations fail at validation, before anything is created.
-module checkPublicIPNone 'modules/checks/fail.bicep' = if (isHAPair && PublicIPOption == 'none') {
+module checkPublicIPNone 'modules/checks/fail.bicep' = if (isHAPair && noFirewallPublicIP) {
   name: 'check-public-ip'
   params: {
-    message: any('${scenarioOption}: PublicIPOption none is only supported with TwoNics: Active-Active and GatewayLoadBalancer need a public IP for the external load balancer.')
+    message: any('${scenarioOption}: PublicIPOption ${PublicIPOption} is only supported with TwoNics: Active-Active and GatewayLoadBalancer need a public IP for the external load balancer.')
   }
 }
 module checkExistingPublicIPId 'modules/checks/fail.bicep' = if (useExistingPublicIP && length(split(existingPublicIPId, '/')) != 9) {
@@ -855,6 +859,23 @@ module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNi
   ]
 }
 
+// PublicIPOption setupOnly: once the setup has run (the extension is part of the
+// VM module), redeploy the untrusted NIC without the public IP. Same NIC settings
+// as in modules/VM/opnsense.bicep; its private IP is pinned so it can't change.
+module detachSetupPublicIP 'modules/vnet/nic.bicep' = if (scenarioOption == 'TwoNics' && setupOnlyPublicIP) {
+  name: 'detach-setup-public-ip'
+  params: {
+    Location: Location
+    nicName: '${virtualMachineName}-Untrusted-NIC'
+    subnetId: untrustedSubnet.id
+    enableIPForwarding: true
+    nsgId: nsgopnsense.outputs.nsgID
+    privateIPAddress: opnSenseTwoNics!.outputs.untrustedNicIP
+    tags: tagsByType['Microsoft.Network/networkInterfaces']
+    enableAcceleratedNetworking: EnableAcceleratedNetworking
+  }
+}
+
 // Windows11 Client Resources
 module nsgwinvm 'modules/vnet/nsg.bicep' = if (deployWindowsVM) {
   name: winvmnetworkSecurityGroupName
@@ -970,14 +991,18 @@ module winvm 'modules/VM/windows11-vm.bicep' = if (deployWindowsVM) {
 }
 
 // Outputs
-output publicIPAddress string = fwPublicIPAddress
+output publicIPAddress string = setupOnlyPublicIP ? '' : fwPublicIPAddress
 output opnSenseWebGuiUrls array = isHAPair ? [
   'https://${fwPublicIPAddress}:50443'
   'https://${fwPublicIPAddress}:50444'
 ] : [
-  // PublicIPOption none: only reachable from the VNet, on the untrusted NIC.
-  'https://${PublicIPOption == 'none' ? opnSenseTwoNics!.outputs.untrustedNicIP : fwPublicIPAddress}'
+  // PublicIPOption none or setupOnly: only reachable from the VNet, on the untrusted NIC.
+  'https://${noFirewallPublicIP ? opnSenseTwoNics!.outputs.untrustedNicIP : fwPublicIPAddress}'
 ]
+@sys.description('How to open the OPNsense WebGUI after the deployment, in one sentence.')
+output opnSenseWebGuiAccess string = isHAPair ? 'Primary: https://${fwPublicIPAddress}:50443, Secondary: https://${fwPublicIPAddress}:50444. Sign in as root with your OPNsense password (opnsense if you did not set one).' : noFirewallPublicIP ? 'The firewall has no public IP: from a jump box in this VNet (or a peered one), open https://${opnSenseTwoNics!.outputs.untrustedNicIP}. Sign in as root with your OPNsense password (opnsense if you did not set one).' : 'Open https://${fwPublicIPAddress} and sign in as root with your OPNsense password (opnsense if you did not set one).'
+@sys.description('PublicIPOption setupOnly only: the setup public IP is detached from the firewall but still exists (and is billed). Delete it with this command.')
+output setupPublicIPDeleteCommand string = setupOnlyPublicIP ? 'az network public-ip delete -g ${resourceGroup().name} -n ${publicIPAddressName}' : ''
 output trustedNextHopIP string = isActiveActive ? ilb!.outputs.frontendIP.privateIPAddress : scenarioOption == 'TwoNics' ? opnSenseTwoNics!.outputs.trustedNicIP : ''
 @sys.description('GatewayLoadBalancer only: frontend IP configuration ID to chain a consumer Standard LB frontend or VM public IP to (az network lb frontend-ip update --gateway-lb <id>).')
 output gatewayLoadBalancerFrontendId string = isGLB ? resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', gatewayLoadBalanceName, gatewayLoadBalanceFIPConfName) : ''
