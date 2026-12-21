@@ -40,6 +40,8 @@ CI (`.github/workflows/`):
 
 Branch flow: work on `dev`, PR into `master`.
 
+`CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with `YYYY.MM` release names (no semver, no tags): add user-visible changes under `## [Unreleased]` in Added / Changed / Deprecated / Removed / Fixed / Security; when `dev` is merged into `master`, rename it to `## [YYYY.MM] - <merge date>` (or add to the current month's release) and update the README's Changelog "Latest" line.
+
 ## Project skills
 
 - `.claude/skills/test-deployment` – real Azure deployment of a branch, WebGUI/password/HA checks (`opnlogin.py`), cleanup.
