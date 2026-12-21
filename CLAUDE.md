@@ -100,6 +100,8 @@ Bicep: reference a conditional module's outputs with `module!.outputs.x`, never 
 
 Unsupported parameter combinations (for example `PublicIPOption=none` with an HA pair) fail at validation through `modules/checks/fail.bicep`: a module whose only parameter can never take the value it is given, so Azure shows the message.
 
+Accelerated networking (`EnableAcceleratedNetworking`) is set on both NICs, so it needs a 4+ vCPU size: Azure allows it on only one NIC of a 2 vCPU size (`Standard_D2as_v5` failed with "restricted to have only one network interface with accelerated networking enabled").
+
 Tags: `Tags` plus `TagsByResource` (portal) become `tagsByType` in `main.bicep`; modules take `tags` (one type) or `tagsByType`.
 
 ### Custom password flow

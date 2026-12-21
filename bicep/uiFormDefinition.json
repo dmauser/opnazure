@@ -441,7 +441,7 @@
                   "defaultValue": false,
                   "visible": true,
                   "constraints": {},
-                  "toolTip": "SR-IOV on both OPNsense NICs for lower latency and higher throughput. The size must support it: most D-series and newer sizes do, B-series v1 (for example Standard_B2s) does not."
+                  "toolTip": "SR-IOV on both OPNsense NICs for lower latency and higher throughput. Needs a size with 4 or more vCPUs that supports it, for example Standard_D4as_v5 or Standard_D4s_v5: 2 vCPU sizes such as Standard_D2as_v5 allow it on only one NIC (the deployment fails), and B-series v1 sizes do not support it."
                 }
               ],
               "visible": true

@@ -21,7 +21,7 @@ param UseAvailabilityZones bool = false
 ])
 param OsDiskType string = 'Premium_LRS'
 
-@sys.description('Enable accelerated networking on the OPNsense NICs (SR-IOV; FreeBSD attaches the Mellanox or MANA virtual function under the same hn interfaces). The VM size must support it: most D-series and newer sizes do, B-series v1 does not.')
+@sys.description('Enable accelerated networking on the OPNsense NICs (SR-IOV; FreeBSD attaches the Mellanox or MANA virtual function under the same hn interfaces). Needs a size with 4 or more vCPUs that supports it (for example Standard_D4as_v5): 2 vCPU sizes allow it on only one NIC (the deployment fails), and B-series v1 does not support it.')
 param EnableAcceleratedNetworking bool = false
 
 @sys.description('OPNsense public IP: new (default) creates one; existing uses existingPublicIPId (Standard SKU, static, same region, not in use). TwoNics only: setupOnly creates one for the setup (which downloads OPNsense from the internet) and detaches it from the firewall when the setup is done, leaving the firewall without a public IP (the detached IP stays in the resource group until you delete it: see output setupPublicIPDeleteCommand); none never creates one, so the untrusted subnet must already have outbound internet access (NAT gateway, or a route to a firewall that allows it), or the setup fails. Without a public IP the WebGUI is reachable only from the VNet.')
