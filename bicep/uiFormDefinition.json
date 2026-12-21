@@ -467,27 +467,27 @@
                   "toolTip": "Spot VMs cost much less, but Azure can evict (deallocate) them at any time when it needs the capacity, both HA members included. Spot doesn't support B-series sizes: a B-series size is replaced by Standard_D2as_v5. Only some subscription types offer Spot (EA, pay-as-you-go, sponsored, CSP).",
                   "constraints": {},
                   "visible": true
-                },
-                {
-                  "name": "SpotInfoSection",
-                  "type": "Microsoft.Common.Section",
-                  "label": "",
-                  "visible": "[steps('firewall').availability.UseSpotInstances]",
-                  "elements": [
-                    {
-                      "name": "SpotInfo",
-                      "type": "Microsoft.Common.InfoBox",
-                      "visible": true,
-                      "options": {
-                        "icon": "Warning",
-                        "text": "Spot VMs can be evicted at any time and are not for production. With a B-series size selected, Standard_D2as_v5 is used instead. Eviction rates and prices per size and region: Azure portal > Virtual machines > Create > Azure Spot instance > See historical pricing and eviction rates.",
-                        "uri": "https://learn.microsoft.com/azure/virtual-machines/spot-vms"
-                      }
-                    }
-                  ]
                 }
               ],
               "visible": true
+            },
+            {
+              "name": "SpotInfoSection",
+              "type": "Microsoft.Common.Section",
+              "label": "",
+              "visible": "[steps('firewall').availability.UseSpotInstances]",
+              "elements": [
+                {
+                  "name": "SpotInfo",
+                  "type": "Microsoft.Common.InfoBox",
+                  "visible": true,
+                  "options": {
+                    "icon": "Warning",
+                    "text": "Spot VMs can be evicted at any time and are not for production. With a B-series size selected, Standard_D2as_v5 is used instead. Eviction rates and prices per size and region: Azure portal > Virtual machines > Create > Azure Spot instance > See historical pricing and eviction rates.",
+                    "uri": "https://learn.microsoft.com/azure/virtual-machines/spot-vms"
+                  }
+                }
+              ]
             },
             {
               "name": "opnsense",
@@ -518,26 +518,26 @@
                     "hideConfirmation": false
                   },
                   "visible": true
-                },
-                {
-                  "name": "pwInfoSection",
-                  "type": "Microsoft.Common.Section",
-                  "label": "",
-                  "visible": "[empty(steps('firewall').opnsense.OpnSensePassword)]",
-                  "elements": [
-                    {
-                      "name": "pwInfo",
-                      "type": "Microsoft.Common.InfoBox",
-                      "visible": true,
-                      "options": {
-                        "icon": "Warning",
-                        "text": "Without a password the firewall starts with root / opnsense, which anyone who can reach the WebGUI can try: set one here, or restrict access in the Networking step."
-                      }
-                    }
-                  ]
                 }
               ],
               "visible": true
+            },
+            {
+              "name": "pwInfoSection",
+              "type": "Microsoft.Common.Section",
+              "label": "",
+              "visible": "[empty(steps('firewall').opnsense.OpnSensePassword)]",
+              "elements": [
+                {
+                  "name": "pwInfo",
+                  "type": "Microsoft.Common.InfoBox",
+                  "visible": true,
+                  "options": {
+                    "icon": "Warning",
+                    "text": "Without a password the firewall starts with root / opnsense, which anyone who can reach the WebGUI can try: set one here, or restrict access in the Networking step."
+                  }
+                }
+              ]
             }
           ]
         },
@@ -603,7 +603,7 @@
                 {
                   "name": "DeployWindows",
                   "type": "Microsoft.Common.CheckBox",
-                  "label": "Deploy a Windows 11 management VM",
+                  "label": "Windows 11 management VM",
                   "constraints": {},
                   "visible": true,
                   "toolTip": "Windows 11 VM (Standard_B4ms) in its own subnet, with a route table sending all traffic through the firewall. RDP is allowed only from the management source IP set in the Networking step."
@@ -966,23 +966,6 @@
                   "visible": "[not(equals(steps('basics').scenario.scenarioOption,'TwoNics'))]"
                 },
                 {
-                  "name": "pipNoneSection",
-                  "type": "Microsoft.Common.Section",
-                  "label": "",
-                  "visible": "[and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),equals(steps('networking').publicAccess.publicIpTwoNics.newOrExistingOrNone,'none'))]",
-                  "elements": [
-                    {
-                      "name": "pipNone",
-                      "type": "Microsoft.Common.InfoBox",
-                      "visible": true,
-                      "options": {
-                        "icon": "Warning",
-                        "text": "No public IP: reach the WebGUI from the VNet (for example over a VPN or Bastion), and make sure the untrusted subnet has outbound internet access, or the setup cannot download OPNsense."
-                      }
-                    }
-                  ]
-                },
-                {
                   "name": "ManagementSourceIP",
                   "type": "Microsoft.Common.TextBox",
                   "label": "Management source IP",
@@ -994,26 +977,43 @@
                     "validationMessage": "Enter an IPv4 address, an IPv4 CIDR (for example 203.0.113.10/32) or *."
                   },
                   "visible": true
-                },
-                {
-                  "name": "mgmtInfoSection",
-                  "type": "Microsoft.Common.Section",
-                  "label": "",
-                  "visible": "[equals(steps('networking').publicAccess.ManagementSourceIP,'*')]",
-                  "elements": [
-                    {
-                      "name": "mgmtInfo",
-                      "type": "Microsoft.Common.InfoBox",
-                      "visible": true,
-                      "options": {
-                        "icon": "Warning",
-                        "text": "With * the WebGUI and SSH are open to the whole internet. Enter your public IP (for example 203.0.113.10/32) to allow only it."
-                      }
-                    }
-                  ]
                 }
               ],
               "visible": true
+            },
+            {
+              "name": "pipNoneSection",
+              "type": "Microsoft.Common.Section",
+              "label": "",
+              "visible": "[and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),equals(steps('networking').publicAccess.publicIpTwoNics.newOrExistingOrNone,'none'))]",
+              "elements": [
+                {
+                  "name": "pipNone",
+                  "type": "Microsoft.Common.InfoBox",
+                  "visible": true,
+                  "options": {
+                    "icon": "Warning",
+                    "text": "No public IP: reach the WebGUI from the VNet (for example over a VPN or Bastion), and make sure the untrusted subnet has outbound internet access, or the setup cannot download OPNsense."
+                  }
+                }
+              ]
+            },
+            {
+              "name": "mgmtInfoSection",
+              "type": "Microsoft.Common.Section",
+              "label": "",
+              "visible": "[equals(steps('networking').publicAccess.ManagementSourceIP,'*')]",
+              "elements": [
+                {
+                  "name": "mgmtInfo",
+                  "type": "Microsoft.Common.InfoBox",
+                  "visible": true,
+                  "options": {
+                    "icon": "Warning",
+                    "text": "With * the WebGUI and SSH are open to the whole internet. Enter your public IP (for example 203.0.113.10/32) to allow only it."
+                  }
+                }
+              ]
             }
           ]
         },
