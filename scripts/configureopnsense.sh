@@ -337,8 +337,13 @@ tar -xzf "v${WA_LINUX_VERSION}.tar.gz" || die "Failed to extract WALinuxAgent."
 # setuptools, which setup.py needs: install it for OPNsense's python3
 # (e.g. py313-setuptools). Without it nothing is installed and the VM agent
 # never starts under OPNsense ("VM Agent is unresponsive").
+# dmidecode: the agent reads the VM ID with it. Without it, after the reboot the
+# agent decides the VM ID changed, clears its state and re-runs this Custom
+# Script extension, which fails on OPNsense's Python 3.13 and stays
+# "transitioning" forever, so every later VM operation (run-command,
+# extension set) hangs in "Updating".
 PY_FLAVOR=$(python3 -c 'import sys; print("py%d%d" % sys.version_info[:2])') || die "python3 not found after the bootstrap."
-pkg install -y "${PY_FLAVOR}-setuptools" || die "Failed to install ${PY_FLAVOR}-setuptools."
+pkg install -y "${PY_FLAVOR}-setuptools" dmidecode || die "Failed to install ${PY_FLAVOR}-setuptools and dmidecode."
 cd "WALinuxAgent-${WA_LINUX_VERSION}/" || die "WALinuxAgent source folder not found."
 python3 setup.py install --register-service --lnx-distro=freebsd --force || die "WALinuxAgent install failed."
 cd ..
