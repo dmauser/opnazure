@@ -15,7 +15,7 @@
 
 [![Deploy To Azure](https://raw.githubusercontent.com/Azure/azure-quickstart-templates/master/1-CONTRIBUTION-GUIDE/images/deploytoazure.svg?sanitize=true)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fdmauser%2Fopnazure%2Fmaster%2FARM%2Fmain.json%3F/uiFormDefinitionUri/https%3A%2F%2Fraw.githubusercontent.com%2Fdmauser%2Fopnazure%2Fmaster%2Fbicep%2FuiFormDefinition.json)
 
-[Quick start](#quick-start) · [Architecture](#architecture) · [Parameters](#parameters) · [After deployment](#after-deployment) · [Troubleshooting](#troubleshooting) · [Development](#development) · [Changelog](#changelog)
+[Quick start](#quick-start) · [Architecture](#architecture) · [Parameters](#parameters) · [After deployment](#after-deployment) · [Troubleshooting](#troubleshooting) · [Development](#development) · [Changelog](#changelog) · [Hands-on labs](#hands-on-labs)
 
 </div>
 
@@ -33,6 +33,9 @@ This template creates a FreeBSD 15.1 VM from the Azure Marketplace and converts 
 - 📜 **Marketplace terms handled for you:** the deployment accepts the FreeBSD image terms in your subscription (opt-out available).
 - 🩺 **Fails loudly:** a download, configuration or bootstrap error fails the deployment instead of leaving a half-configured VM. Boot diagnostics and Serial Console are enabled.
 - ✅ **Tested every week:** every scenario is deployed and logged in to by an automated test.
+
+> [!TIP]
+> New to OPNsense on Azure? The [azure-opnsense-labs](https://github.com/dmauser/azure-opnsense-labs) repository has step-by-step [hands-on labs](#hands-on-labs) built on this template.
 
 ## Quick start
 
@@ -225,6 +228,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `DeployWindowsSubnet` | `10.0.2.0/24` | Windows VM subnet prefix (new VNet) |
 | `existingWindowsSubnet` | | Windows VM subnet name (existing VNet) |
 | `OpnScriptURI` | `master` branch `scripts/` URL | Where the VM downloads the setup script and config files. Must end with `/` |
+| `OpnConfigURI` | | Where the VM downloads the config XML templates instead (`config.xml` for TwoNics, `config-active-active-primary.xml`/`-secondary.xml`, the GLB ones). Use it to ship your own OPNsense config, for example extra static routes or IPsec, while keeping this template's setup script. The files keep the placeholders and the default root password hash of the ones in `scripts/`. Empty = `OpnScriptURI` |
 | `WALinuxVersion` | `2.15.0.1` | Azure Linux Agent version installed on OPNsense. Versions without a pinned checksum in the script install unverified, with a warning in the log |
 | `EnableRunCommand` | `true` | Set up [Azure Run Command](#run-command) on the firewalls: turns on FreeBSD's Linux binary compatibility (the Run Command extension is a Linux program) and adds two GNU-compatible wrappers (`date`, `readlink`) for the agent. `false` = no Linux compatibility layer on the firewall; the VM agent still runs and reports *Ready* |
 
@@ -315,7 +319,7 @@ The template always deploys the `latest` version of the FreeBSD 15.1 image. If a
 
    For GatewayLoadBalancer, use roles `GLB-Secondary` / `GLB-Primary`, the Secondary's trusted IP as argument 8 (Primary only), and append three arguments: the firewall's own trusted NIC IP, the Gateway LB frontend IP, and `1` to add the test app's firewall rules (`0` for none).
 
-   To skip the [Run Command](#run-command) setup (`EnableRunCommand=false`), append `0` as argument 13; other scenarios first pass three empty arguments (`"" "" ""`) for 10 to 12.
+   To skip the [Run Command](#run-command) setup (`EnableRunCommand=false`), append `0` as argument 14. Pass empty arguments (`""`) for any of 10 to 13 you don't use.
 
 4. The VM reboots into OPNsense about a minute after the script ends.
 
@@ -368,6 +372,16 @@ Both deployment tests run [`deployment-test.yml`](.github/workflows/deployment-t
 ## Changelog
 
 What changed in each release: [CHANGELOG.md](CHANGELOG.md). Latest: **2026.12** (OPNsense 26.7 on FreeBSD 15.1, the GatewayLoadBalancer scenario, availability zones, Spot, public IP choices and a redesigned portal wizard).
+
+## Hands-on labs
+
+[azure-opnsense-labs](https://github.com/dmauser/azure-opnsense-labs) is a set of guided, learn-by-doing labs that deploy OPNsense with this template and walk through real Azure networking scenarios, for example:
+
+- an active/active Azure VPN Gateway with BGP to an OPNsense branch over IPsec;
+- WireGuard remote access to Azure;
+- an OPNsense pair behind an internal load balancer.
+
+Each lab has scripts, a checkpoint after every step, troubleshooting tips and a cleanup script. See its [lab catalog](https://github.com/dmauser/azure-opnsense-labs#readme) for the full list, including OPNsense labs in other repositories.
 
 ## Feedback and contributions
 
