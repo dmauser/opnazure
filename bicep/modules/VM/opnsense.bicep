@@ -133,10 +133,11 @@ resource vmext 'Microsoft.Compute/virtualMachines/extensions@2023-07-01' = {
     // Every argument is quoted so empty ones (e.g. ELB IP for TwoNics) keep
     // their position; otherwise later arguments such as the password shift.
     // Arguments 10-12 (GLB local VXLAN endpoint, GLB frontend IP, test app
-    // rules 1/0) are only appended for the Gateway Load Balancer roles.
+    // rules 1/0) are only appended for the Gateway Load Balancer roles, or
+    // (empty for other roles) when argument 13, the config URI, is set.
     settings: {}
     protectedSettings: {
-      commandToExecute: '/bin/sh -c \'fetch -q "${OPNScriptURI}${ShellScriptName}" && exec sh "${ShellScriptName}" "${ShellScriptObj.OpnScriptURI}" "${ShellScriptObj.OpnVersion}" "${ShellScriptObj.WALinuxVersion}" "${ShellScriptObj.OpnType}" "${!empty(ShellScriptObj.TrustedSubnetName) ? cidrHost(contains(trustedSubnet.properties, 'addressPrefixes') ? trustedSubnet.properties.addressPrefixes[0] : trustedSubnet.properties.addressPrefix, 0) : ''}" "${!empty(ShellScriptObj.WindowsSubnetName) ? contains(windowsvmsubnet.properties, 'addressPrefixes') ? windowsvmsubnet.properties.addressPrefixes[0] : windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'}" "${ShellScriptObj.publicIPAddress}" "${ShellScriptObj.opnSenseSecondarytrustedNicIP}" "${ShellScriptObj.OpnSensePasswordB64}"${empty(ShellScriptObj.?GLBIP ?? '') ? '' : ' "${ShellScriptObj.?LocalIP ?? ''}" "${ShellScriptObj.?GLBIP ?? ''}" "${ShellScriptObj.?GLBTestApp ?? '0'}"'}\''
+      commandToExecute: '/bin/sh -c \'fetch -q "${OPNScriptURI}${ShellScriptName}" && exec sh "${ShellScriptName}" "${ShellScriptObj.OpnScriptURI}" "${ShellScriptObj.OpnVersion}" "${ShellScriptObj.WALinuxVersion}" "${ShellScriptObj.OpnType}" "${!empty(ShellScriptObj.TrustedSubnetName) ? cidrHost(contains(trustedSubnet.properties, 'addressPrefixes') ? trustedSubnet.properties.addressPrefixes[0] : trustedSubnet.properties.addressPrefix, 0) : ''}" "${!empty(ShellScriptObj.WindowsSubnetName) ? contains(windowsvmsubnet.properties, 'addressPrefixes') ? windowsvmsubnet.properties.addressPrefixes[0] : windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'}" "${ShellScriptObj.publicIPAddress}" "${ShellScriptObj.opnSenseSecondarytrustedNicIP}" "${ShellScriptObj.OpnSensePasswordB64}"${empty(ShellScriptObj.?GLBIP ?? '') && empty(ShellScriptObj.?OpnConfigURI ?? '') ? '' : ' "${ShellScriptObj.?LocalIP ?? ''}" "${ShellScriptObj.?GLBIP ?? ''}" "${ShellScriptObj.?GLBTestApp ?? '0'}"'}${empty(ShellScriptObj.?OpnConfigURI ?? '') ? '' : ' "${ShellScriptObj.OpnConfigURI}"'}\''
     }
   }
 }

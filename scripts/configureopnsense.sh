@@ -31,6 +31,9 @@
 # $11 = GLBIP            GLB roles only: Gateway Load Balancer frontend IP = VXLAN remote endpoint
 # $12 = GLBTestApp       GLB roles only: 1 = keep the test app pass rules (TCP 80 in on glbext,
 #                        any in on glbint), anything else = remove them (default deny)
+# $13 = ConfigURI        Optional base URI for the config XML templates (default:
+#                        OPNScriptURI). Arguments 10-12 are passed, empty for
+#                        non-GLB roles, whenever this one is.
 # For GLB-Primary, $8 is the GLB-Secondary's trusted IP (HA sync peer). New
 # arguments are only ever appended, so older templates keep working.
 
@@ -46,6 +49,11 @@ OPN_PASSWORD_B64="${9:-}"
 LOCAL_IP="${10:-}"
 GLB_IP="${11:-}"
 GLB_TESTAPP="${12:-0}"
+OPN_CONFIG_URI="${13:-$OPN_SCRIPT_URI}"
+case "$OPN_CONFIG_URI" in
+    */) ;;
+    *) OPN_CONFIG_URI="${OPN_CONFIG_URI}/" ;;
+esac
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 log() {
@@ -233,10 +241,11 @@ check_placeholders() {
 
 # ── Apply OPNsense Configuration XML ─────────────────────────────────────────
 log "Configuring OPNsense role: ${ROLE}"
+log "Config templates from: ${OPN_CONFIG_URI}"
 
 if [ "$ROLE" = "Primary" ]; then
     [ -n "$ELB_VIP" ] && [ -n "$SECONDARY_IP" ] || die "Primary requires ELBVip and SecondaryIP."
-    fetch_or_die "${OPN_SCRIPT_URI}config-active-active-primary.xml"
+    fetch_or_die "${OPN_CONFIG_URI}config-active-active-primary.xml"
     sed -i "" "s/yyy.yyy.yyy.yyy/${TRUSTED_GW}/" config-active-active-primary.xml
     sed -i "" "s_zzz.zzz.zzz.zzz_${WINDOWS_VM_SUBNET}_" config-active-active-primary.xml
     sed -i "" "s/www.www.www.www/${ELB_VIP}/" config-active-active-primary.xml
@@ -249,7 +258,7 @@ if [ "$ROLE" = "Primary" ]; then
 
 elif [ "$ROLE" = "Secondary" ]; then
     [ -n "$ELB_VIP" ] || die "Secondary requires ELBVip."
-    fetch_or_die "${OPN_SCRIPT_URI}config-active-active-secondary.xml"
+    fetch_or_die "${OPN_CONFIG_URI}config-active-active-secondary.xml"
     sed -i "" "s/yyy.yyy.yyy.yyy/${TRUSTED_GW}/" config-active-active-secondary.xml
     sed -i "" "s_zzz.zzz.zzz.zzz_${WINDOWS_VM_SUBNET}_" config-active-active-secondary.xml
     sed -i "" "s/www.www.www.www/${ELB_VIP}/" config-active-active-secondary.xml
@@ -259,7 +268,7 @@ elif [ "$ROLE" = "Secondary" ]; then
     cp config-active-active-secondary.xml /usr/local/etc/config.xml || die "Failed to install config.xml"
 
 elif [ "$ROLE" = "TwoNics" ]; then
-    fetch_or_die "${OPN_SCRIPT_URI}config.xml"
+    fetch_or_die "${OPN_CONFIG_URI}config.xml"
     sed -i "" "s/yyy.yyy.yyy.yyy/${TRUSTED_GW}/" config.xml
     sed -i "" "s_zzz.zzz.zzz.zzz_${WINDOWS_VM_SUBNET}_" config.xml
     replace_password_hash config.xml "$OPN_HASH"
@@ -279,7 +288,7 @@ elif [ "$ROLE" = "GLB-Primary" ] || [ "$ROLE" = "GLB-Secondary" ]; then
         GLB_HOST=OPNsense-Secondary
     fi
     log "GLB: local ${LOCAL_IP}, GLB frontend ${GLB_IP}, gateway ${TRUSTED_GW}, peer ${SECONDARY_IP:-none}"
-    fetch_or_die "${OPN_SCRIPT_URI}${GLB_XML}"
+    fetch_or_die "${OPN_CONFIG_URI}${GLB_XML}"
     sed -i "" \
         -e "s/yyy\.yyy\.yyy\.yyy/${TRUSTED_GW}/g" \
         -e "s/lll\.lll\.lll\.lll/${LOCAL_IP}/g" \

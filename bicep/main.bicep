@@ -48,6 +48,9 @@ param OpnScriptURI string = 'https://raw.githubusercontent.com/dmauser/opnazure/
 @sys.description('Shell Script to be executed')
 param ShellScriptName string = 'configureopnsense.sh'
 
+@sys.description('Optional base URI (ending in /) to fetch the OPNsense config XML templates from (config.xml, config-active-active-primary.xml, ...) instead of OpnScriptURI. Lets a lab ship its own config while using this template\'s script. Empty (default) = OpnScriptURI.')
+param OpnConfigURI string = ''
+
 @sys.description('OPNsense series to install (26.7 or later). The template uses the FreeBSD 15.1 image, and opnsense-bootstrap only installs a series built on the same FreeBSD major version.')
 param OpnVersion string = '26.7'
 
@@ -168,7 +171,7 @@ var winvmpublicipName = '${winvmName}-PublicIP'
 // Accept the FreeBSD marketplace terms (subscription scope): read the current
 // agreement, then send it back with accepted = true.
 module freebsdTermsRead 'modules/marketplace/terms-read.bicep' = if (AcceptFreeBSDTerms) {
-  name: 'freebsd-terms-read-${uniqueString(resourceGroup().id)}'
+  name: 'freebsd-terms-read-${uniqueString(resourceGroup().id, virtualMachineName)}'
   scope: subscription()
   params: {
     publisher: freebsdImage.publisher
@@ -178,7 +181,7 @@ module freebsdTermsRead 'modules/marketplace/terms-read.bicep' = if (AcceptFreeB
 }
 
 module freebsdTermsAccept 'modules/marketplace/terms-accept.bicep' = if (AcceptFreeBSDTerms) {
-  name: 'freebsd-terms-accept-${uniqueString(resourceGroup().id)}'
+  name: 'freebsd-terms-accept-${uniqueString(resourceGroup().id, virtualMachineName)}'
   scope: subscription()
   params: {
     publisher: freebsdImage.publisher
@@ -639,6 +642,7 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(isHAPair){
     Location: Location
     ShellScriptObj: {
       OpnScriptURI: OpnScriptURI
+      OpnConfigURI: OpnConfigURI
       OpnVersion: OpnVersion
       WALinuxVersion: WALinuxVersion
       OpnType: isGLB ? 'GLB-Secondary' : 'Secondary'
@@ -683,6 +687,7 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(isHAPair){
     Location: Location
     ShellScriptObj: {
       OpnScriptURI: OpnScriptURI
+      OpnConfigURI: OpnConfigURI
       OpnVersion: OpnVersion
       WALinuxVersion: WALinuxVersion
       OpnType: isGLB ? 'GLB-Primary' : 'Primary'
@@ -724,6 +729,7 @@ module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNi
     Location: Location
     ShellScriptObj: {
       OpnScriptURI: OpnScriptURI
+      OpnConfigURI: OpnConfigURI
       OpnVersion: OpnVersion
       WALinuxVersion: WALinuxVersion
       OpnType: 'TwoNics'
