@@ -228,6 +228,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `DeployWindowsSubnet` | `10.0.2.0/24` | Windows VM subnet prefix (new VNet) |
 | `existingWindowsSubnet` | | Windows VM subnet name (existing VNet) |
 | `OpnScriptURI` | `master` branch `scripts/` URL | Where the VM downloads the setup script and config files. Must end with `/` |
+| `OpnConfigURI` | | Where the VM downloads the config XML templates instead (`config.xml` for TwoNics, `config-active-active-primary.xml`/`-secondary.xml`, the GLB ones). Use it to ship your own OPNsense config, for example extra static routes or IPsec, while keeping this template's setup script. The files keep the placeholders and the default root password hash of the ones in `scripts/`. Empty = `OpnScriptURI` |
 | `WALinuxVersion` | `2.15.0.1` | Azure Linux Agent version installed on OPNsense. Versions without a pinned checksum in the script install unverified, with a warning in the log |
 
 **Outputs**
