@@ -15,7 +15,7 @@
 
 [![Deploy To Azure](https://raw.githubusercontent.com/Azure/azure-quickstart-templates/master/1-CONTRIBUTION-GUIDE/images/deploytoazure.svg?sanitize=true)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fdmauser%2Fopnazure%2Fmaster%2FARM%2Fmain.json%3F/uiFormDefinitionUri/https%3A%2F%2Fraw.githubusercontent.com%2Fdmauser%2Fopnazure%2Fmaster%2Fbicep%2FuiFormDefinition.json)
 
-[Quick start](#quick-start) · [Architecture](#architecture) · [Parameters](#parameters) · [After deployment](#after-deployment) · [Troubleshooting](#troubleshooting) · [Development](#development) · [Changelog](#changelog)
+[Quick start](#quick-start) · [Architecture](#architecture) · [Parameters](#parameters) · [After deployment](#after-deployment) · [Troubleshooting](#troubleshooting) · [Development](#development) · [Changelog](#changelog) · [Hands-on labs](#hands-on-labs)
 
 </div>
 
@@ -33,6 +33,9 @@ This template creates a FreeBSD 15.1 VM from the Azure Marketplace and converts 
 - 📜 **Marketplace terms handled for you:** the deployment accepts the FreeBSD image terms in your subscription (opt-out available).
 - 🩺 **Fails loudly:** a download, configuration or bootstrap error fails the deployment instead of leaving a half-configured VM. Boot diagnostics and Serial Console are enabled.
 - ✅ **Tested every week:** every scenario is deployed and logged in to by an automated test.
+
+> [!TIP]
+> New to OPNsense on Azure? The [azure-opnsense-labs](https://github.com/dmauser/azure-opnsense-labs) repository has step-by-step [hands-on labs](#hands-on-labs) built on this template.
 
 ## Quick start
 
@@ -349,6 +352,16 @@ Both deployment tests run [`deployment-test.yml`](.github/workflows/deployment-t
 ## Changelog
 
 What changed in each release: [CHANGELOG.md](CHANGELOG.md). Latest: **2026.12** (OPNsense 26.7 on FreeBSD 15.1, the GatewayLoadBalancer scenario, availability zones, Spot, public IP choices and a redesigned portal wizard).
+
+## Hands-on labs
+
+[azure-opnsense-labs](https://github.com/dmauser/azure-opnsense-labs) is a set of guided, learn-by-doing labs that deploy OPNsense with this template and walk through real Azure networking scenarios, for example:
+
+- an active/active Azure VPN Gateway with BGP to an OPNsense branch over IPsec;
+- WireGuard remote access to Azure;
+- an OPNsense pair behind an internal load balancer.
+
+Each lab has scripts, a checkpoint after every step, troubleshooting tips and a cleanup script. See its [lab catalog](https://github.com/dmauser/azure-opnsense-labs#readme) for the full list, including OPNsense labs in other repositories.
 
 ## Feedback and contributions
 
