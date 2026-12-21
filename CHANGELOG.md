@@ -1,0 +1,166 @@
+# Changelog
+
+All notable changes to **opnazure** (OPNsense on Azure) are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases are named by year and month (`YYYY.MM`) and dated by when they reached the `master` branch, which is what the **Deploy to Azure** button uses.
+
+---
+
+## [Unreleased]
+
+## [2026.12] - 2026-12-21
+
+OPNsense 26.7 on FreeBSD 15.1, a third scenario behind an Azure Gateway Load Balancer, and a redesigned portal wizard with many more deployment choices.
+
+### Added
+
+- **GatewayLoadBalancer scenario.** An OPNsense HA pair behind an Azure Gateway Load Balancer, with the VXLAN tunnels, bridge and MTU preconfigured (ported from [azure-gateway-lb](https://github.com/dmauser/azure-gateway-lb)).
+  - By default it deploys a test app chained to the Gateway LB, with firewall rules for TCP 80 (`DeployGLBTestApp`).
+  - The test app gets its own VNet (`GLBTestAppVnetAddress`, default 10.100.0.0/16).
+  - The test VM uses the OPNsense password when it meets Azure's rules (output `glbTestAppLogin`).
+- **`OpnSensePassword`** sets the root password at deployment time. In Active-Active it is also the HA sync password.
+- **`ManagementSourceIP`** restricts the WebGUI, SSH and the Windows VM's RDP to your IP.
+- **FreeBSD terms acceptance.** The deployment accepts the FreeBSD image terms itself (`AcceptFreeBSDTerms`, on by default).
+- **Availability zones** for the OPNsense VMs (`UseAvailabilityZones`).
+- **Azure Spot VMs** for labs (`UseSpotInstances`).
+- **More VM options:** OS disk type (`OsDiskType`), accelerated networking (`EnableAcceleratedNetworking`, needs a 4+ vCPU size), and tags for all resources or per resource type (`Tags`, `TagsByResource`).
+- **Public IP choice** (`PublicIPOption`): new or existing (`existingPublicIPId`). For TwoNics it can also be none, optionally with a [temporary public IP for the setup](README.md#no-public-ip) that is detached afterwards (`setupOnly`).
+  - Without a public IP the WebGUI needs a jump box. The Windows management VM works as one.
+- **Outputs:** public IP, WebGUI URL(s), next-hop IP, and four more:
+  - `opnSenseWebGuiAccess`, which says how to reach the WebGUI in this deployment;
+  - `securityReminders`;
+  - `setupPublicIPDeleteCommand`;
+  - `firewallVmSize`.
+- **Boot diagnostics** on all VMs.
+- New architecture diagrams (draw.io, with Azure and OPNsense icons).
+- **CI:** weekly deployment test of every scenario, monthly OPNsense and FreeBSD release check, and OIDC sign-in.
+
+### Changed
+
+- **OPNsense 26.7** is the default, installed on **FreeBSD 15.1** (publisher `freebsd`). The Windows management VM moves to Windows 11 25H2.
+- **Firewall rules in the current format.** Firewall and outbound NAT rules ship in OPNsense's current rule format, so they are editable in **Firewall > Rules** from the start, with no legacy rules to migrate.
+- **Portal wizard redesigned:**
+  - steps: Basics, Firewall, Add-ons, Networking, Advanced and Tags;
+  - a description of each scenario;
+  - warnings for Spot, the default password, open management access and deployments without a public IP.
+- **VM sizes.** The portal's size picker recommends more sizes and hides the ones the FreeBSD image can't run on.
+- **Pinned downloads.** The opnsense-bootstrap script and the Azure Linux Agent source are pinned to tested versions and SHA-256 checked before they run.
+- **Fails loudly.** The setup script fails the deployment on errors instead of reporting success.
+- Active-Active firewalls get the same WAN/LAN dashboard as TwoNics.
+- The temporary provisioning password is random.
+
+### Removed
+
+- The retired Basic public IP option.
+
+### Fixed
+
+- Script arguments could shift when an optional value was empty, so TwoNics and the Active-Active Secondary always kept the default password.
+- The Custom Script extension's file download crashed on newer Python. The command now downloads and runs the script itself.
+
+### Security
+
+- The OPNsense password (base64) was recorded in the deployment's parameters, readable by anyone with read access to the resource group. It is now passed as a secure parameter.
+
+## [2026.03] - 2026-03-11
+
+### Added
+
+- WAN and LAN interfaces on the dashboard.
+
+### Changed
+
+- OPNsense 26.1 as default version.
+- Azure Linux Agent updated to 2.15.0.1.
+
+### Fixed
+
+- Existing VNets could not be selected in the deployment wizard ([#69](https://github.com/dmauser/opnazure/issues/69)).
+
+## [2025.03] - 2025-03-21
+
+### Changed
+
+- OPNsense 25.1 as default version.
+- Azure Linux Agent updated to 2.12.0.4.
+
+## [2024.08] - 2024-08-20
+
+### Changed
+
+- FreeBSD updated to 14.1.
+
+### Fixed
+
+- Deployment into an existing VNet.
+
+## [2024.07] - 2024-07-02
+
+### Added
+
+- [Serial Console](https://learn.microsoft.com/en-us/troubleshoot/azure/virtual-machines/windows/serial-console-overview#access-serial-console-for-virtual-machines-via-azure-portal) support.
+- The FRR plugin for OPNsense is installed by default.
+
+## [2024.05] - 2024-05-22
+
+### Changed
+
+- OPNsense 24.1 as default version.
+
+### Fixed
+
+- Deployment issues.
+
+## [2023.11] - 2023-11-20
+
+### Added
+
+- A configurable Azure Linux Agent version, defaulting to the latest.
+
+### Changed
+
+- OPNsense 23.7 is supported and is the default version.
+- All Bicep API versions updated; lint warnings fixed.
+
+### Removed
+
+- The single NIC scenario (due to lack of usage).
+
+## [2023.02] - 2023-02-05
+
+### Added
+
+- Support for OPNsense 23.1.
+- Selectable OPNsense version (22.7, 23.1).
+
+## [2022.10] - 2022-10-03
+
+### Changed
+
+- FreeBSD updated to 13.1, OPNsense to 22.7 and the Azure Linux Agent to 2.8.0.
+- Python symbolic link updated to 3.9.
+
+## [2022.04] - 2022-04-29
+
+### Added
+
+- Floating IPs in the external load balancer rules, to allow port forwarding without asymmetric routing.
+- Session sync between the firewalls.
+- The external load balancer's IP as a virtual IP, to support floating rules.
+- An optional Windows management VM in a management network.
+- A new, simplified deployment wizard, with a Bicep refactor to support it.
+
+### Changed
+
+- FreeBSD 13 and OPNsense 22.1.
+
+## [2021.11] - 2021-11-07
+
+### Added
+
+- The Active-Active deployment option (Azure internal and external load balancers and OPNsense HA settings).
+- Templates are auto-generated under the `ARM` folder from the Bicep template by GitHub Actions.
+
+---
+
+[Unreleased]: https://github.com/dmauser/opnazure/compare/master...dev

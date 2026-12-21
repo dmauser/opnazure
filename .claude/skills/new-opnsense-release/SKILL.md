@@ -82,7 +82,8 @@ Make all changes together so the template, wizard and docs never disagree:
 |---|---|
 | `bicep/main.bicep` | `freebsdImage` (publisher/offer/sku); `OpnVersion` default and its description; the constraints comment above `freebsdImage` if a constraint changed |
 | `bicep/uiFormDefinition.json` | `OpnVersion` `defaultValue` and tooltip ("Latest: …"); the `AcceptFreeBSDTerms` checkbox label and the infobox text (image name, `az vm image terms accept --urn …`) |
-| `README.md` | Intro (FreeBSD and default OPNsense version), Prerequisites (image and both terms commands, CLI and PowerShell), Parameters table (`OpnVersion`), Known limitations (minimum version, Python), a new entry at the top of **Updates** |
+| `README.md` | Intro (FreeBSD and default OPNsense version), Prerequisites (image and both terms commands, CLI and PowerShell), Parameters table (`OpnVersion`), Known limitations (minimum version, Python), the **Changelog** section's "Latest" line |
+| `CHANGELOG.md` | The change under `## [Unreleased]` (`### Changed`: new default OPNsense version / FreeBSD image) |
 | `CLAUDE.md` | First paragraph (image URN), terms command, version constraints section |
 | `metadata.json` | `dateUpdated` |
 
@@ -93,7 +94,7 @@ afterwards:
 grep -rn "<old series>\|<old offer>\|<old FreeBSD x.y>" bicep README.md CLAUDE.md scripts .github
 ```
 
-The README's Updates history is supposed to keep old versions; everything else should not.
+`CHANGELOG.md` is supposed to keep old versions; everything else should not.
 
 If the OPNsense configuration format changed (new interface/HA/dashboard settings), the
 three templates `scripts/config.xml`, `config-active-active-primary.xml` and
