@@ -89,6 +89,8 @@ In all five XMLs, `LAN_GW` is defined in the `<OPNsense><Gateways>` model (not t
 ### Management lockdown
 `ManagementSourceIP` (default `*` = no change) adds NSG rules on the firewall NICs: allow TCP 22/443 from it (100), allow `AzureLoadBalancer` on 443 for the probes (105), deny TCP 22/443 from `Internet` (110); the Windows VM NSG allows RDP only from it.
 
+Zones and Spot (`UseAvailabilityZones`, `UseSpotInstances`, both default `false`): `modules/VM/opnsense.bicep` takes `zone` (Primary/TwoNics `1`, Secondary `2`) and `useSpot` (priority Spot, eviction Deallocate, maxPrice -1); the OPNsense public IP gets zones 1-3 when zoned. Spot can't use B-series, so `firewallVmSize` swaps a B-series `virtualMachineSize` for `Standard_D2as_v5` (output `firewallVmSize`). The Windows VM and GLB test app are never zonal or Spot. The wizard's size picker excludes ARM64 and Gen1-only sizes (`excludedSizes`, generated from `az vm list-skus`); regenerate it when Azure adds sizes.
+
 Bicep: reference a conditional module's outputs with `module!.outputs.x`, never `any(module).outputs.x`, which compiles without `.value` (this broke `DeployWindows=true`).
 
 ### Portal wizard

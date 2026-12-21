@@ -95,18 +95,45 @@
               "name": "vmSize",
               "type": "Microsoft.Compute.SizeSelector",
               "label": "Virtual machine size",
-              "toolTip": "The size of virtual machine to provision.",
-              "recommendedSizes": [
-                "Standard_B2s"
-              ],
+              "toolTip": "Size of each OPNsense VM. Any x64 size with Generation 2 support works (ARM64 and Generation 1-only sizes are hidden: the FreeBSD image is x64 Gen2). B-series is the cheapest for labs; D-series (for example Standard_D2as_v5 or Standard_D4as_v5) for steady throughput. With Spot VMs, a B-series size is replaced by Standard_D2as_v5.",
+              "recommendedSizes": ["Standard_B2s", "Standard_B2s_v2", "Standard_B2as_v2", "Standard_D2as_v5", "Standard_D2s_v5", "Standard_D4as_v5", "Standard_D4s_v5", "Standard_D8as_v5"],
               "constraints": {
-                "allowedSizes": []
+                "allowedSizes": [],
+                "excludedSizes": ["Standard_A1_v2", "Standard_A2_v2", "Standard_A2m_v2", "Standard_A4_v2", "Standard_A4m_v2", "Standard_A8_v2", "Standard_A8m_v2", "Standard_B16pls_v2", "Standard_B16ps_v2", "Standard_B2pls_v2", "Standard_B2ps_v2", "Standard_B2pts_v2", "Standard_B4pls_v2", "Standard_B4ps_v2", "Standard_B8pls_v2", "Standard_B8ps_v2", "Standard_D1", "Standard_D11", "Standard_D11_v2", "Standard_D11_v2_Promo", "Standard_D12", "Standard_D128pds_v7", "Standard_D128plds_v7", "Standard_D128pls_v7", "Standard_D128ps_v7", "Standard_D12_v2", "Standard_D12_v2_Promo", "Standard_D13", "Standard_D13_v2", "Standard_D13_v2_Promo", "Standard_D14", "Standard_D14_v2", "Standard_D14_v2_Promo", "Standard_D15_v2", "Standard_D16_v3", "Standard_D16pds_v5", "Standard_D16pds_v6", "Standard_D16pds_v7", "Standard_D16plds_v5", "Standard_D16plds_v6", "Standard_D16plds_v7", "Standard_D16pls_v5", "Standard_D16pls_v6", "Standard_D16pls_v7", "Standard_D16ps_v5", "Standard_D16ps_v6", "Standard_D16ps_v7", "Standard_D1_v2", "Standard_D1pds_v7", "Standard_D1plds_v7", "Standard_D1pls_v7", "Standard_D1ps_v7", "Standard_D2", "Standard_D2_v2", "Standard_D2_v2_Promo", "Standard_D2_v3", "Standard_D2pds_v5", "Standard_D2pds_v6", "Standard_D2pds_v7", "Standard_D2plds_v5", "Standard_D2plds_v6", "Standard_D2plds_v7", "Standard_D2pls_v5", "Standard_D2pls_v6", "Standard_D2pls_v7", "Standard_D2ps_v5", "Standard_D2ps_v6", "Standard_D2ps_v7", "Standard_D3", "Standard_D32_v3", "Standard_D32pds_v5", "Standard_D32pds_v6", "Standard_D32pds_v7", "Standard_D32plds_v5", "Standard_D32plds_v6", "Standard_D32plds_v7", "Standard_D32pls_v5", "Standard_D32pls_v6", "Standard_D32pls_v7", "Standard_D32ps_v5", "Standard_D32ps_v6", "Standard_D32ps_v7", "Standard_D3_v2", "Standard_D3_v2_Promo", "Standard_D4", "Standard_D48_v3", "Standard_D48pds_v5", "Standard_D48pds_v6", "Standard_D48pds_v7", "Standard_D48plds_v5", "Standard_D48plds_v6", "Standard_D48plds_v7", "Standard_D48pls_v5", "Standard_D48pls_v6", "Standard_D48pls_v7", "Standard_D48ps_v5", "Standard_D48ps_v6", "Standard_D48ps_v7", "Standard_D4_v2", "Standard_D4_v2_Promo", "Standard_D4_v3", "Standard_D4pds_v5", "Standard_D4pds_v6", "Standard_D4pds_v7", "Standard_D4plds_v5", "Standard_D4plds_v6", "Standard_D4plds_v7", "Standard_D4pls_v5", "Standard_D4pls_v6", "Standard_D4pls_v7", "Standard_D4ps_v5", "Standard_D4ps_v6", "Standard_D4ps_v7", "Standard_D5_v2", "Standard_D5_v2_Promo", "Standard_D64_v3", "Standard_D64pds_v5", "Standard_D64pds_v6", "Standard_D64pds_v7", "Standard_D64plds_v5", "Standard_D64plds_v6", "Standard_D64plds_v7", "Standard_D64pls_v5", "Standard_D64pls_v6", "Standard_D64pls_v7", "Standard_D64ps_v5", "Standard_D64ps_v6", "Standard_D64ps_v7", "Standard_D8_v3", "Standard_D8pds_v5", "Standard_D8pds_v6", "Standard_D8pds_v7", "Standard_D8plds_v5", "Standard_D8plds_v6", "Standard_D8plds_v7", "Standard_D8pls_v5", "Standard_D8pls_v6", "Standard_D8pls_v7", "Standard_D8ps_v5", "Standard_D8ps_v6", "Standard_D8ps_v7", "Standard_D96pds_v6", "Standard_D96pds_v7", "Standard_D96plds_v6", "Standard_D96plds_v7", "Standard_D96pls_v6", "Standard_D96pls_v7", "Standard_D96ps_v6", "Standard_D96ps_v7", "Standard_E128pds_v7", "Standard_E128ps_v7", "Standard_E16_v3", "Standard_E16pds_v5", "Standard_E16pds_v6", "Standard_E16pds_v7", "Standard_E16ps_v5", "Standard_E16ps_v6", "Standard_E16ps_v7", "Standard_E1pds_v7", "Standard_E1ps_v7", "Standard_E20_v3", "Standard_E20pds_v5", "Standard_E20ps_v5", "Standard_E2_v3", "Standard_E2pds_v5", "Standard_E2pds_v6", "Standard_E2pds_v7", "Standard_E2ps_v5", "Standard_E2ps_v6", "Standard_E2ps_v7", "Standard_E32_v3", "Standard_E32pds_v5", "Standard_E32pds_v6", "Standard_E32pds_v7", "Standard_E32ps_v5", "Standard_E32ps_v6", "Standard_E32ps_v7", "Standard_E48_v3", "Standard_E48pds_v6", "Standard_E48pds_v7", "Standard_E48ps_v6", "Standard_E48ps_v7", "Standard_E4_v3", "Standard_E4pds_v5", "Standard_E4pds_v6", "Standard_E4pds_v7", "Standard_E4ps_v5", "Standard_E4ps_v6", "Standard_E4ps_v7", "Standard_E64_v3", "Standard_E64pds_v6", "Standard_E64pds_v7", "Standard_E64ps_v6", "Standard_E64ps_v7", "Standard_E8_v3", "Standard_E8pds_v5", "Standard_E8pds_v6", "Standard_E8pds_v7", "Standard_E8ps_v5", "Standard_E8ps_v6", "Standard_E8ps_v7", "Standard_E96pds_v6", "Standard_E96pds_v7", "Standard_E96ps_v6", "Standard_E96ps_v7", "Standard_F1", "Standard_F16", "Standard_F2", "Standard_F4", "Standard_F8", "Standard_G1", "Standard_G2", "Standard_G3", "Standard_G4", "Standard_G5", "Standard_L128ps_v5", "Standard_L16ps_v5", "Standard_L1ps_v5", "Standard_L2ps_v5", "Standard_L32ps_v5", "Standard_L48ps_v5", "Standard_L4ps_v5", "Standard_L64ps_v5", "Standard_L8ps_v5", "Standard_L96ps_v5", "Standard_M128pds_v4", "Standard_M128ps_v4", "Standard_M16pds_v4", "Standard_M16ps_v4", "Standard_M1pds_v4", "Standard_M1ps_v4", "Standard_M2pds_v4", "Standard_M2ps_v4", "Standard_M32pds_v4", "Standard_M32ps_v4", "Standard_M48pds_v4", "Standard_M48ps_v4", "Standard_M4pds_v4", "Standard_M4ps_v4", "Standard_M64pds_v4", "Standard_M64ps_v4", "Standard_M84pds_v4", "Standard_M84ps_v4", "Standard_M8pds_v4", "Standard_M8ps_v4", "Standard_ND128isr_GB300_v6", "Standard_NP10s"]
               },
               "osPlatform": "Linux",
               "count": "1",
               "scope": {
                 "subscriptionId": "[steps('OPNSenseScenario').resourceScope.subscription.subscriptionId]",
                 "location": "[steps('OPNSenseScenario').resourceScope.location.name]"
+              }
+            },
+            {
+              "name": "UseAvailabilityZones",
+              "type": "Microsoft.Common.CheckBox",
+              "label": "Place the OPNsense VMs in availability zones",
+              "defaultValue": false,
+              "toolTip": "TwoNics: zone 1. Active-Active and Gateway Load Balancer: Primary in zone 1, Secondary in zone 2, so one zone failure leaves one firewall running. The OPNsense public IP is made zone-redundant. The region and the VM size must support availability zones.",
+              "constraints": {},
+              "visible": true
+            },
+            {
+              "name": "UseSpotInstances",
+              "type": "Microsoft.Common.CheckBox",
+              "label": "Use Azure Spot VMs for OPNsense (labs and tests only)",
+              "defaultValue": false,
+              "toolTip": "Spot VMs cost much less, but Azure can evict (deallocate) them at any time when it needs the capacity, both HA members included. Spot doesn't support B-series sizes: a B-series size is replaced by Standard_D2as_v5. Only some subscription types offer Spot (EA, pay-as-you-go, sponsored, CSP).",
+              "constraints": {},
+              "visible": true
+            },
+            {
+              "name": "SpotInfo",
+              "type": "Microsoft.Common.InfoBox",
+              "visible": "[steps('VirtualMachineConfig').UseSpotInstances]",
+              "options": {
+                "icon": "Warning",
+                "text": "Spot VMs can be evicted at any time and are not for production. With a B-series size selected, Standard_D2as_v5 is used instead. Eviction rates and prices per size and region: Azure portal > Virtual machines > Create > Azure Spot instance > See historical pricing and eviction rates.",
+                "uri": "https://learn.microsoft.com/azure/virtual-machines/spot-vms"
               }
             },
             {
@@ -501,6 +528,8 @@
         "OpnSensePassword": "[if(empty(steps('VirtualMachineConfig').OpnSensePassword),'opnsense',steps('VirtualMachineConfig').OpnSensePassword)]",
         "ManagementSourceIP": "[steps('VirtualMachineConfig').ManagementSourceIP]",
         "DeployWindows": "[and(steps('VirtualMachineConfig').DeployWindows,not(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer')))]",
+        "UseAvailabilityZones": "[steps('VirtualMachineConfig').UseAvailabilityZones]",
+        "UseSpotInstances": "[steps('VirtualMachineConfig').UseSpotInstances]",
         "DeployGLBTestApp": "[and(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualMachineConfig').DeployGLBTestApp)]",
         "GLBTestAppVnetAddress": "[if(and(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualMachineConfig').DeployGLBTestApp),steps('VirtualMachineConfig').GLBTestAppVnetAddress,'10.100.0.0/16')]",
         "WinUsername": "[steps('VirtualMachineConfig').WinUsername]",

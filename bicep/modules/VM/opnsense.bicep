@@ -19,6 +19,10 @@ param multiNicSupport bool
 @sys.description('FreeBSD marketplace image: publisher, offer, sku')
 param freebsdImage object
 param Location string = resourceGroup().location
+@sys.description('Availability zone of the VM (1, 2 or 3); empty = no zone (regional).')
+param zone string = ''
+@sys.description('Deploy the VM as an Azure Spot VM (evicted with Deallocate when Azure needs the capacity; no price cap).')
+param useSpot bool = false
 
 var untrustedNicName = '${virtualMachineName}-Untrusted-NIC'
 var trustedNicName = '${virtualMachineName}-Trusted-NIC'
@@ -61,7 +65,15 @@ module trustedNic '../vnet/nic.bicep' = if(multiNicSupport){
 resource OPNsense 'Microsoft.Compute/virtualMachines@2023-07-01' = {
   name: virtualMachineName
   location: Location
+  zones: empty(zone) ? null : [
+    zone
+  ]
   properties: {
+    priority: useSpot ? 'Spot' : null
+    evictionPolicy: useSpot ? 'Deallocate' : null
+    billingProfile: useSpot ? {
+      maxPrice: -1
+    } : null
     osProfile: {
       computerName: virtualMachineName
       adminUsername: TempUsername

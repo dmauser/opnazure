@@ -166,6 +166,12 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
 - **Its address space:** set *Test application VNet address space* in the portal (shown under the checkbox), or pass `GLBTestAppVnetAddress=<CIDR>` (/8 to /29). The firewall rules don't depend on it.
 - **Opt out:** uncheck the box in the portal, or pass `DeployGLBTestApp=false`. The firewall pair is deployed alone, with no rules, ready for your own application.
 
+<a id="sizing-zones-and-spot"></a>**Sizing, zones and Spot:**
+
+- **VM size** (`virtualMachineSize`, portal *Virtual machine size*): any x64 size that supports Generation 2 VMs works; the portal lists the recommended ones first and hides ARM64 and Generation 1-only sizes, which the FreeBSD image can't run on. The default `Standard_B2s` is the cheapest for labs. B-series v1 retires in 2028: `Standard_B2s_v2` or `Standard_B2as_v2` are the newer burstable sizes, and D-series sizes (`Standard_D2as_v5`, `Standard_D4as_v5`, …) give steady throughput for production. Check your vCPU quota for the size family.
+- **Availability zones** (`UseAvailabilityZones`, portal checkbox *Place the OPNsense VMs in availability zones*): TwoNics goes to zone 1; in Active-Active and GatewayLoadBalancer the Primary goes to zone 1 and the Secondary to zone 2, so a zone failure leaves one firewall running and the load balancers move traffic to it. The OPNsense public IP is created zone-redundant; the Standard load balancers are zone-redundant either way. The region and the size must support zones (`az vm list-skus -l <region> --size <size> --query "[].locationInfo[].zones"`). It is set at creation: an existing deployment can't be moved into zones by redeploying.
+- **Spot VMs** (`UseSpotInstances`, portal checkbox *Use Azure Spot VMs for OPNsense*): the OPNsense VMs are created as Spot VMs with eviction policy *Deallocate* and no price cap, so they cost much less but Azure can stop them whenever it needs the capacity, both HA members included. Start them again from the portal or with `az vm start`. Spot doesn't support B-series sizes, so a B-series `virtualMachineSize` is replaced by `Standard_D2as_v5` (the `firewallVmSize` output shows the size used). Only some subscription types offer Spot (Enterprise Agreement, pay-as-you-go, sponsored, CSP) and it uses the separate *Low-priority vCPUs* quota. Prices and eviction rates per size: portal › *Virtual machines* › *Create* › *Azure Spot instance* › *See historical pricing and eviction rates*. The Windows VM and the GatewayLoadBalancer test app stay regular VMs.
+
 **How it is installed:** after the VM is created, a Custom Script extension downloads [`scripts/configureopnsense.sh`](scripts/configureopnsense.sh), which writes the OPNsense configuration, runs opnsense-bootstrap and installs the Azure Linux Agent. The opnsense-bootstrap script and the Azure Linux Agent source are pinned to a tested version and checked against a SHA-256 before they run; OPNsense packages are verified by `pkg` with the OPNsense signing keys. The deployment finishes when the script is done; the VM reboots into OPNsense about a minute later.
 
 ## Parameters
@@ -176,7 +182,9 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 |---|---|---|
 | `scenarioOption` | `TwoNics` | `TwoNics`, `Active-Active` or `GatewayLoadBalancer` |
 | `virtualMachineName` | *(required)* | Firewall VM name. Active-Active and GatewayLoadBalancer append `-Primary` and `-Secondary` |
-| `virtualMachineSize` | `Standard_B2s` | Must support 2 NICs |
+| `virtualMachineSize` | `Standard_B2s` | Any x64 size with Generation 2 support and 2 NICs (every current x64 size qualifies); the portal hides ARM64 and Generation 1-only sizes. B-series for labs, D-series (for example `Standard_D2as_v5`, `Standard_D4as_v5`) for steady throughput. See [Sizing, zones and Spot](#sizing-zones-and-spot) |
+| `UseAvailabilityZones` | `false` | Put the OPNsense VMs in [availability zones](#sizing-zones-and-spot): TwoNics zone 1; HA pairs Primary zone 1, Secondary zone 2. The OPNsense public IP becomes zone-redundant |
+| `UseSpotInstances` | `false` | Deploy the OPNsense VMs as [Azure Spot VMs](#sizing-zones-and-spot) (labs and tests only: they can be evicted). A B-series size is replaced by `Standard_D2as_v5` |
 | `OpnSensePassword` | `opnsense` | Root password for the WebGUI and SSH (8–72 characters). In Active-Active and GatewayLoadBalancer it is also the HA sync password, and the [GLB test VM](#glb-test-app)'s `azureuser` password when it has 3 of lowercase, uppercase, digit and special character |
 | `ManagementSourceIP` | `*` | Public IP or CIDR allowed to reach the WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the Windows VM. `*` allows any source. If you publish your own service on TCP 443 or 22 through the firewall, keep `*` or add an NSG rule for it |
 | `OpnVersion` | `26.7` | OPNsense series to install. Must be 26.7 or later ([why](#known-limitations)) |
@@ -203,6 +211,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `gatewayLoadBalancerFrontendId` | GatewayLoadBalancer: frontend IP configuration ID to chain your load balancer or public IP to |
 | `gatewayLoadBalancerFrontendIP` | GatewayLoadBalancer: Gateway LB frontend IP (VXLAN remote endpoint) |
 | `glbTestAppUrl` | GatewayLoadBalancer with `DeployGLBTestApp`: URL of the test app, served through the firewalls |
+| `firewallVmSize` | Size the OPNsense VMs were deployed with (differs from `virtualMachineSize` when Spot replaced a B-series size) |
 | `glbTestAppLogin` | GatewayLoadBalancer with `DeployGLBTestApp`: [how to sign in](#glb-test-app) to the test VM (`azureuser`, and whether it got the OPNsense password or a random one) |
 
 ## After deployment
@@ -316,6 +325,7 @@ Both deployment tests run [`deployment-test.yml`](.github/workflows/deployment-t
 - **OPNsense 26.7** is the default, installed on **FreeBSD 15.1** (publisher `freebsd`). Windows management VM updated to Windows 11 25H2.
 - New `ManagementSourceIP` parameter restricts the WebGUI, SSH and the Windows VM's RDP to your IP.
 - The opnsense-bootstrap script and the Azure Linux Agent source are pinned to tested versions and SHA-256 checked before they run.
+- New options: **availability zones** for the OPNsense VMs (`UseAvailabilityZones`) and **Azure Spot VMs** for labs (`UseSpotInstances`); the portal's size picker recommends more sizes and hides the ones the FreeBSD image can't run on.
 - New `OpnSensePassword` parameter sets the root password (and the HA sync password in Active-Active) at deployment time.
 - The deployment can accept the FreeBSD image terms itself (`AcceptFreeBSDTerms`, on by default).
 - Fixed: script arguments could shift when an optional value was empty, so TwoNics and the Active-Active Secondary always kept the default password.

@@ -10,6 +10,12 @@ param scenarioOption string = 'TwoNics'
 @sys.description('VM size, please choose a size which allow 2 NICs.')
 param virtualMachineSize string = 'Standard_B2s'
 
+@sys.description('Place the OPNsense VMs in availability zones: TwoNics in zone 1; Active-Active and GatewayLoadBalancer Primary in zone 1 and Secondary in zone 2. The OPNsense public IP is made zone-redundant. The region and VM size must support availability zones. The load balancers are zone-redundant either way.')
+param UseAvailabilityZones bool = false
+
+@sys.description('Deploy the OPNsense VMs as Azure Spot VMs, for labs and tests: much cheaper, but Azure can evict (deallocate) them at any time, both HA members included. Spot does not support B-series sizes: a B-series virtualMachineSize is replaced by Standard_D2as_v5. Needs a subscription type that offers Spot (EA, pay-as-you-go, sponsored or CSP).')
+param UseSpotInstances bool = false
+
 @sys.description('OPN NVA Manchine Name')
 param virtualMachineName string
 
@@ -110,6 +116,8 @@ var freebsdImage = {
   sku: '15_1-release-amd64-gen2-zfs'
 }
 var TempUsername = 'azureuser'
+// Spot VMs can't be B-series: use a 2 vCPU, 2 NIC D-series size instead.
+var firewallVmSize = UseSpotInstances && startsWith(toLower(virtualMachineSize), 'standard_b') ? 'Standard_D2as_v5' : virtualMachineSize
 var OpnSensePasswordB64 = base64(OpnSensePassword)
 
 // GLB test app VM: it signs in as azureuser with OpnSensePassword when Azure accepts
@@ -325,6 +333,11 @@ module publicip 'modules/vnet/publicip.bicep' = {
   params: {
     location: Location
     publicipName: publicIPAddressName
+    zones: UseAvailabilityZones ? [
+      '1'
+      '2'
+      '3'
+    ] : []
     publicipproperties: {
       publicIPAllocationMethod: 'Static'
     }
@@ -661,7 +674,9 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(isHAPair){
     trustedSubnetId: trustedSubnet.id
     untrustedSubnetId: untrustedSubnet.id
     virtualMachineName: VMOPNsenseSecondaryName
-    virtualMachineSize: virtualMachineSize
+    virtualMachineSize: firewallVmSize
+    zone: UseAvailabilityZones ? '2' : ''
+    useSpot: UseSpotInstances
     nsgId: nsgopnsense.outputs.nsgID
     ExternalLoadBalancerBackendAddressPoolId: isHAPair ? elb!.outputs.backendAddressPools[0].id : ''
     InternalLoadBalancerBackendAddressPoolId: isActiveActive ? ilb!.outputs.backendAddressPools[0].id : isGLB ? glb!.outputs.backendAddressPools[0].id : ''
@@ -705,7 +720,9 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(isHAPair){
     trustedSubnetId: trustedSubnet.id
     untrustedSubnetId: untrustedSubnet.id
     virtualMachineName: VMOPNsensePrimaryName
-    virtualMachineSize: virtualMachineSize
+    virtualMachineSize: firewallVmSize
+    zone: UseAvailabilityZones ? '1' : ''
+    useSpot: UseSpotInstances
     nsgId: nsgopnsense.outputs.nsgID
     ExternalLoadBalancerBackendAddressPoolId: isHAPair ? elb!.outputs.backendAddressPools[0].id : ''
     InternalLoadBalancerBackendAddressPoolId: isActiveActive ? ilb!.outputs.backendAddressPools[0].id : isGLB ? glb!.outputs.backendAddressPools[0].id : ''
@@ -742,7 +759,9 @@ module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNi
     trustedSubnetId: trustedSubnet.id
     untrustedSubnetId: untrustedSubnet.id
     virtualMachineName: virtualMachineName
-    virtualMachineSize: virtualMachineSize
+    virtualMachineSize: firewallVmSize
+    zone: UseAvailabilityZones ? '1' : ''
+    useSpot: UseSpotInstances
     publicIPId: publicip.outputs.publicipId
     nsgId: nsgopnsense.outputs.nsgID
   }
@@ -878,5 +897,7 @@ output gatewayLoadBalancerFrontendId string = isGLB ? resourceId('Microsoft.Netw
 output glbTestAppUrl string = deployGLBTestApp ? glbTestApp!.outputs.url : ''
 @sys.description('GatewayLoadBalancer with DeployGLBTestApp only: how to sign in to the test app VM (GLB-TestApp-VM): its user name and which password it got.')
 output glbTestAppLogin string = !deployGLBTestApp ? '' : glbTestAppUsesOpnSensePassword ? 'azureuser, with the OPNsense password (OpnSensePassword). No public IP: use Serial Console or Bastion.' : 'azureuser, with a random password: the OPNsense password does not meet the Azure Linux password rules. Set one with: az vm user update -g ${resourceGroup().name} -n GLB-TestApp-VM -u azureuser -p <password>'
+@sys.description('Size of the OPNsense VMs (virtualMachineSize, or Standard_D2as_v5 when UseSpotInstances replaces a B-series size).')
+output firewallVmSize string = firewallVmSize
 @sys.description('GatewayLoadBalancer only: GLB frontend IP (VXLAN remote endpoint of both NVAs).')
 output gatewayLoadBalancerFrontendIP string = isGLB ? glbAddresses!.outputs.glbFrontendIP : ''
