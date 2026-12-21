@@ -31,6 +31,9 @@
 # $11 = GLBIP            GLB roles only: Gateway Load Balancer frontend IP = VXLAN remote endpoint
 # $12 = GLBTestApp       GLB roles only: 1 = keep the test app pass rules (TCP 80 in on glbext,
 #                        any in on glbint), anything else = remove them (default deny)
+# $13 = RunCommand       1 (default) = set up Azure Run Command support (Linux binary
+#                        compatibility for the RunCommandLinux extension), 0 = skip it.
+#                        The template only passes it (and empty 10-12 when not GLB) for 0.
 # For GLB-Primary, $8 is the GLB-Secondary's trusted IP (HA sync peer). New
 # arguments are only ever appended, so older templates keep working.
 
@@ -46,6 +49,7 @@ OPN_PASSWORD_B64="${9:-}"
 LOCAL_IP="${10:-}"
 GLB_IP="${11:-}"
 GLB_TESTAPP="${12:-0}"
+RUN_COMMAND="${13:-1}"
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 log() {
@@ -55,7 +59,7 @@ log() {
 # ── Input Validation ──────────────────────────────────────────────────────────
 if [ -z "$OPN_SCRIPT_URI" ] || [ -z "$OPN_VERSION" ] || [ -z "$WA_LINUX_VERSION" ] || [ -z "$ROLE" ]; then
     echo "ERROR: Missing required parameters."
-    echo "Usage: $0 <OPNScriptURI> <OpnVersion> <WALinuxVersion> <Primary|Secondary|TwoNics> <TrustedGateway> <WindowsVMSubnet> [ELBVip] [SecondaryIP] [PasswordB64]"
+    echo "Usage: $0 <OPNScriptURI> <OpnVersion> <WALinuxVersion> <Primary|Secondary|TwoNics|GLB-Primary|GLB-Secondary> <TrustedGateway> <WindowsVMSubnet> [ELBVip] [SecondaryIP] [PasswordB64] [LocalIP] [GLBIP] [GLBTestApp 1|0] [RunCommand 1|0]"
     exit 1
 fi
 
@@ -116,6 +120,11 @@ case "$ROLE" in
         echo "ERROR: Invalid role '${ROLE}'. Must be Primary, Secondary, TwoNics, GLB-Primary or GLB-Secondary."
         exit 1
         ;;
+esac
+
+case "$RUN_COMMAND" in
+    0|1) ;;
+    *) die "Invalid RunCommand '${RUN_COMMAND}' (argument 13): must be 1 or 0." ;;
 esac
 
 # ── Password Handling ─────────────────────────────────────────────────────────
@@ -368,15 +377,17 @@ fi
 
 sed -i "" 's/ResourceDisk.EnableSwap=y/ResourceDisk.EnableSwap=n/' /usr/local/etc/waagent.conf
 
+# ── Azure Run Command (optional, EnableRunCommand / argument 13) ──────────────
 # Run Command (az vm run-command) uses the RunCommandLinux extension, a Linux
 # binary: enable FreeBSD's Linux ABI (rc.d/linux loads linux64, sets the ELF
 # fallback brand and mounts linprocfs). Its bash shim also uses GNU
 # 'date --utc --iso-8601=seconds' and 'readlink -f' on a file that does not
 # exist yet, so wrappers first in the agent's PATH translate those.
-log "Enabling Linux binary compatibility for Run Command..."
-sysrc linux_enable=YES
-mkdir -p /usr/local/libexec/waagent-compat
-cat > /usr/local/libexec/waagent-compat/date <<'EOL'
+if [ "$RUN_COMMAND" = "1" ]; then
+    log "Enabling Linux binary compatibility for Run Command..."
+    sysrc linux_enable=YES
+    mkdir -p /usr/local/libexec/waagent-compat
+    cat > /usr/local/libexec/waagent-compat/date <<'EOL'
 #!/bin/sh
 # GNU date compatibility for Linux extension scripts started by waagent
 case "$*" in
@@ -384,7 +395,7 @@ case "$*" in
 esac
 exec /bin/date "$@"
 EOL
-cat > /usr/local/libexec/waagent-compat/readlink <<'EOL'
+    cat > /usr/local/libexec/waagent-compat/readlink <<'EOL'
 #!/bin/sh
 # GNU 'readlink -f': also resolves a path whose last component does not exist
 if [ "$1" = "-f" ] && [ $# -eq 2 ]; then
@@ -395,8 +406,11 @@ if [ "$1" = "-f" ] && [ $# -eq 2 ]; then
 fi
 exec /usr/bin/readlink "$@"
 EOL
-chmod +x /usr/local/libexec/waagent-compat/date /usr/local/libexec/waagent-compat/readlink
-sysrc waagent_env="PATH=/usr/local/libexec/waagent-compat:/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin"
+    chmod +x /usr/local/libexec/waagent-compat/date /usr/local/libexec/waagent-compat/readlink
+    sysrc waagent_env="PATH=/usr/local/libexec/waagent-compat:/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin"
+else
+    log "Run Command support not requested (EnableRunCommand=false): skipping Linux binary compatibility."
+fi
 
 log "Installing waagent actions configuration..."
 fetch_or_die "${OPN_SCRIPT_URI}actions_waagent.conf"

@@ -146,6 +146,16 @@ resource OPNsense 'Microsoft.Compute/virtualMachines@2023-07-01' = {
   }
 }
 
+// Script arguments 10-13, appended after the password (argument 9):
+// - 10-12 (GLB local VXLAN endpoint, GLB frontend IP, test app rules 1/0) only
+//   for the Gateway Load Balancer roles.
+// - 13 (Run Command support 1/0) only when it is turned off: the script
+//   defaults to 1, so the command line of a default deployment is unchanged.
+//   The other roles then pass empty 10-12 to keep the positions.
+var glbScriptArgs = empty(ShellScriptObj.?GLBIP ?? '') ? '' : ' "${ShellScriptObj.?LocalIP ?? ''}" "${ShellScriptObj.?GLBIP ?? ''}" "${ShellScriptObj.?GLBTestApp ?? '0'}"'
+var runCommandOff = (ShellScriptObj.?RunCommand ?? '1') == '0'
+var extraScriptArgs = runCommandOff ? '${empty(glbScriptArgs) ? ' "" "" ""' : glbScriptArgs} "0"' : glbScriptArgs
+
 resource vmext 'Microsoft.Compute/virtualMachines/extensions@2023-07-01' = {
   parent: OPNsense
   name: 'CustomScript'
@@ -162,11 +172,10 @@ resource vmext 'Microsoft.Compute/virtualMachines/extensions@2023-07-01' = {
     // The extension runs the command without a shell, hence the sh -c wrapper.
     // Every argument is quoted so empty ones (e.g. ELB IP for TwoNics) keep
     // their position; otherwise later arguments such as the password shift.
-    // Arguments 10-12 (GLB local VXLAN endpoint, GLB frontend IP, test app
-    // rules 1/0) are only appended for the Gateway Load Balancer roles.
+    // Arguments 10-13 come from extraScriptArgs (see there).
     settings: {}
     protectedSettings: {
-      commandToExecute: '/bin/sh -c \'fetch -q "${OPNScriptURI}${ShellScriptName}" && exec sh "${ShellScriptName}" "${ShellScriptObj.OpnScriptURI}" "${ShellScriptObj.OpnVersion}" "${ShellScriptObj.WALinuxVersion}" "${ShellScriptObj.OpnType}" "${!empty(ShellScriptObj.TrustedSubnetName) ? cidrHost(contains(trustedSubnet.properties, 'addressPrefixes') ? trustedSubnet.properties.addressPrefixes[0] : trustedSubnet.properties.addressPrefix, 0) : ''}" "${!empty(ShellScriptObj.WindowsSubnetName) ? contains(windowsvmsubnet.properties, 'addressPrefixes') ? windowsvmsubnet.properties.addressPrefixes[0] : windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'}" "${ShellScriptObj.publicIPAddress}" "${ShellScriptObj.opnSenseSecondarytrustedNicIP}" "${OpnSensePasswordB64}"${empty(ShellScriptObj.?GLBIP ?? '') ? '' : ' "${ShellScriptObj.?LocalIP ?? ''}" "${ShellScriptObj.?GLBIP ?? ''}" "${ShellScriptObj.?GLBTestApp ?? '0'}"'}\''
+      commandToExecute: '/bin/sh -c \'fetch -q "${OPNScriptURI}${ShellScriptName}" && exec sh "${ShellScriptName}" "${ShellScriptObj.OpnScriptURI}" "${ShellScriptObj.OpnVersion}" "${ShellScriptObj.WALinuxVersion}" "${ShellScriptObj.OpnType}" "${!empty(ShellScriptObj.TrustedSubnetName) ? cidrHost(contains(trustedSubnet.properties, 'addressPrefixes') ? trustedSubnet.properties.addressPrefixes[0] : trustedSubnet.properties.addressPrefix, 0) : ''}" "${!empty(ShellScriptObj.WindowsSubnetName) ? contains(windowsvmsubnet.properties, 'addressPrefixes') ? windowsvmsubnet.properties.addressPrefixes[0] : windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'}" "${ShellScriptObj.publicIPAddress}" "${ShellScriptObj.opnSenseSecondarytrustedNicIP}" "${OpnSensePasswordB64}"${extraScriptArgs}\''
     }
   }
 }

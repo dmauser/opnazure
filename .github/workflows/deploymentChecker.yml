@@ -1,8 +1,9 @@
 name: Deployment Checker
 # Manual end-to-end test of the branch it is run on: deploys bicep/main.bicep with
 # the VM downloading that branch's scripts/, for the chosen scenarios and VNet
-# modes (all of them by default), logs in to every firewall, checks the Gateway
-# Load Balancer, and deletes everything. Each combination is one job of
+# modes (all of them by default), logs in to every firewall, checks the VM agent
+# and az vm run-command on every firewall (input run-command, default true), checks
+# the Gateway Load Balancer, and deletes everything. Each combination is one job of
 # deployment-test.yml.
 #
 # Prerequisites: AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID secrets
@@ -26,6 +27,10 @@ on:
         type: choice
         options: [both, new, existing]
         default: both
+      run-command:
+        description: EnableRunCommand (also checks az vm run-command on every firewall)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -68,4 +73,5 @@ jobs:
       script-ref: ${{ github.head_ref || github.ref_name }}
       rg-prefix: opnazure-check
       purpose-tag: opnazure-ci-test
+      enable-run-command: ${{ inputs.run-command != false }}
     secrets: inherit
