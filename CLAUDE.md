@@ -105,7 +105,7 @@ Accelerated networking (`EnableAcceleratedNetworking`) is set on both NICs, so i
 Tags: `Tags` plus `TagsByResource` (portal) become `tagsByType` in `main.bicep`; modules take `tags` (one type) or `tagsByType`.
 
 ### Custom password flow
-`OpnSensePassword` (secure param) → base64 in `protectedSettings` → decoded by the script → bcrypt `$2b$10$` hash via Python `crypt`, or libc `crypt(3)` through ctypes when `crypt` is absent (Python ≥ 3.13). Functions captured with `$(...)` must print only their result on stdout; log to stderr. If hashing fails the script reverts to `opnsense` for both the root hash and the Primary's HA sync password, which must always match the Secondary's root password.
+`OpnSensePassword` (secure param) → base64, passed to `modules/VM/opnsense.bicep` as its own `@secure()` param `OpnSensePasswordB64` (never inside `ShellScriptObj`: a plain object param is recorded in the deployment's inputs) → `protectedSettings` → decoded by the script → bcrypt `$2b$10$` hash via Python `crypt`, or libc `crypt(3)` through ctypes when `crypt` is absent (Python ≥ 3.13). Functions captured with `$(...)` must print only their result on stdout; log to stderr. If hashing fails the script reverts to `opnsense` for both the root hash and the Primary's HA sync password, which must always match the Secondary's root password.
 
 Testing script logic: the script uses BSD `sed -i ""` and `b64decode`; when testing pieces on Linux/WSL, shim those (GNU `sed -i`, `base64 -d`).
 

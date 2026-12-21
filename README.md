@@ -211,7 +211,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `PublicIPName`, `existingPublicIPId` | | Name of a new public IP (default `<virtualMachineName>-PublicIP`), or the resource ID of an existing one |
 | `Tags`, `TagsByResource` | `{}` | Tags for every resource the template creates; `TagsByResource` (what the portal's *Tags* step sends) sets them per resource type and wins over `Tags` |
 | `UseSpotInstances` | `false` | Deploy the OPNsense VMs as [Azure Spot VMs](#sizing-zones-and-spot) (labs and tests only: they can be evicted). A B-series size is replaced by `Standard_D2as_v5` |
-| `OpnSensePassword` | `opnsense` | Root password for the WebGUI and SSH (8–72 characters). In Active-Active and GatewayLoadBalancer it is also the HA sync password, and the [GLB test VM](#glb-test-app)'s `azureuser` password when it has 3 of lowercase, uppercase, digit and special character |
+| `OpnSensePassword` | `opnsense` | Root password for the WebGUI and SSH (8–72 characters). In Active-Active and GatewayLoadBalancer it is also the HA sync password, and the [GLB test VM](#glb-test-app)'s `azureuser` password when it has 3 of lowercase, uppercase, digit and special character. Secure: not recorded in the deployment's parameters |
 | `ManagementSourceIP` | `*` | Public IP or CIDR allowed to reach the WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the Windows VM. `*` allows any source. If you publish your own service on TCP 443 or 22 through the firewall, keep `*` or add an NSG rule for it |
 | `OpnVersion` | `26.7` | OPNsense series to install. Must be 26.7 or later ([why](#known-limitations)) |
 | `AcceptFreeBSDTerms` | `true` | Accept the FreeBSD image terms during deployment (needs subscription-scope rights) |
@@ -350,11 +350,16 @@ Both deployment tests run [`deployment-test.yml`](.github/workflows/deployment-t
 
 ### Dec-2026
 
-- New **GatewayLoadBalancer** scenario: an OPNsense HA pair behind an Azure Gateway Load Balancer with the VXLAN tunnels, bridge and MTU preconfigured (ported from [azure-gateway-lb](https://github.com/dmauser/azure-gateway-lb)). It deploys a test app chained to the Gateway LB by default, with firewall rules for TCP 80 (`DeployGLBTestApp`).
+- New **GatewayLoadBalancer** scenario: an OPNsense HA pair behind an Azure Gateway Load Balancer with the VXLAN tunnels, bridge and MTU preconfigured (ported from [azure-gateway-lb](https://github.com/dmauser/azure-gateway-lb)). It deploys a test app chained to the Gateway LB by default, with firewall rules for TCP 80 (`DeployGLBTestApp`), in its own VNet (`GLBTestAppVnetAddress`, default 10.100.0.0/16); the test VM uses the OPNsense password when it meets Azure's rules (output `glbTestAppLogin`).
 - **OPNsense 26.7** is the default, installed on **FreeBSD 15.1** (publisher `freebsd`). Windows management VM updated to Windows 11 25H2.
 - New `ManagementSourceIP` parameter restricts the WebGUI, SSH and the Windows VM's RDP to your IP.
 - The opnsense-bootstrap script and the Azure Linux Agent source are pinned to tested versions and SHA-256 checked before they run.
 - New options: **availability zones** for the OPNsense VMs (`UseAvailabilityZones`) and **Azure Spot VMs** for labs (`UseSpotInstances`); the portal's size picker recommends more sizes and hides the ones the FreeBSD image can't run on.
+- New options: **OS disk type** (`OsDiskType`), **accelerated networking** (`EnableAcceleratedNetworking`, needs a 4+ vCPU size) and **tags** for all resources or per resource type (`Tags`, `TagsByResource`).
+- Public IP choice (`PublicIPOption`): new, **existing** (`existingPublicIPId`), or for TwoNics **none**, with an optional [temporary public IP for the setup](#no-public-ip) that is detached afterwards (`setupOnly`). Without a public IP the WebGUI needs a jump box; the Windows management VM works as one.
+- New outputs: `opnSenseWebGuiAccess` (how to reach the WebGUI in this deployment), `securityReminders`, `setupPublicIPDeleteCommand` and `firewallVmSize`.
+- Redesigned portal wizard: Basics, Firewall, Add-ons, Networking, Advanced and Tags steps, a description of each scenario, and warnings for Spot, the default password, open management access and deployments without a public IP.
+- Fixed: the OPNsense password (base64) was recorded in the deployment's parameters, readable by anyone with read access to the resource group. It is now passed as a secure parameter.
 - New `OpnSensePassword` parameter sets the root password (and the HA sync password in Active-Active) at deployment time.
 - The deployment can accept the FreeBSD image terms itself (`AcceptFreeBSDTerms`, on by default).
 - Fixed: script arguments could shift when an optional value was empty, so TwoNics and the Active-Active Secondary always kept the default password.
