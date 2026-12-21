@@ -8,11 +8,17 @@ param loadBalancerInboundNatRules string = ''
 param Location string = resourceGroup().location
 @sys.description('Static private IP address. Empty (default) = dynamic.')
 param privateIPAddress string = ''
+@sys.description('Tags for the NIC.')
+param tags object = {}
+@sys.description('Enable accelerated networking (the VM size must support it).')
+param enableAcceleratedNetworking bool = false
 
 resource nic 'Microsoft.Network/networkInterfaces@2023-05-01' = {
   name: nicName
   location: Location
+  tags: tags
   properties: {
+    enableAcceleratedNetworking: enableAcceleratedNetworking
     enableIPForwarding: enableIPForwarding
     networkSecurityGroup:{
       id: nsgId

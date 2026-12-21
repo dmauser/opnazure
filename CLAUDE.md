@@ -94,7 +94,11 @@ Zones and Spot (`UseAvailabilityZones`, `UseSpotInstances`, both default `false`
 Bicep: reference a conditional module's outputs with `module!.outputs.x`, never `any(module).outputs.x`, which compiles without `.value` (this broke `DeployWindows=true`).
 
 ### Portal wizard
-`bicep/uiFormDefinition.json` has separate VNet selector controls for each scenario × Windows combination (`vnetActiveActiveWindows`, `vnetTwoNicsnoWindows`, …); the `outputs` section maps them back to template parameters with nested `if()` expressions. New template parameters must be added to the wizard's `outputs` to be settable from the portal.
+`bicep/uiFormDefinition.json` steps: `basics` (scope, `scenario` section, `marketplace`), `firewall` (`vm`, `availability`, `opnsense` sections), `addons` (`glbTestApp`, `windows`), `networking` (`vnet`, `publicAccess`), `advanced` (`scripts`), `tagsStep`. Controls in sections are referenced as `steps('firewall').vm.vmSize`. Add-ons comes before Networking because the VNet selectors depend on `DeployWindows`. There are separate VNet selector controls for each scenario × Windows combination (`vnetActiveActiveWindows`, `vnetTwoNicsnoWindows`, …) and two public IP combos (`publicIpTwoNics` with *None*, `publicIpHA` without); the `outputs` section maps them back to template parameters with nested `if()` expressions. New template parameters must be added to the wizard's `outputs` to be settable from the portal. Preview changes in the portal's Create UI Definition sandbox.
+
+Unsupported parameter combinations (for example `PublicIPOption=none` with an HA pair) fail at validation through `modules/checks/fail.bicep`: a module whose only parameter can never take the value it is given, so Azure shows the message.
+
+Tags: `Tags` plus `TagsByResource` (portal) become `tagsByType` in `main.bicep`; modules take `tags` (one type) or `tagsByType`.
 
 ### Custom password flow
 `OpnSensePassword` (secure param) → base64 in `protectedSettings` → decoded by the script → bcrypt `$2b$10$` hash via Python `crypt`, or libc `crypt(3)` through ctypes when `crypt` is absent (Python ≥ 3.13). Functions captured with `$(...)` must print only their result on stdout; log to stderr. If hashing fails the script reverts to `opnsense` for both the root hash and the Primary's HA sync password, which must always match the Secondary's root password.

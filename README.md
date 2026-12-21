@@ -39,9 +39,12 @@ This template creates a FreeBSD 15.1 VM from the Azure Marketplace and converts 
 ### Azure portal
 
 1. Click **Deploy to Azure** above.
-2. Pick the scenario (*TwoNics*, *Active-Active* or *GatewayLoadBalancer*), the VM name and size, an **OPNsense password** and your **management source IP**. For GatewayLoadBalancer, keep or uncheck **Deploy a test application** ([what it does](#glb-test-app)).
-3. Choose a new VNet or your existing VNet and subnets, then create.
-4. After about 10 minutes (TwoNics) or 20 minutes (Active-Active, GatewayLoadBalancer), open the WebGUI URL from the deployment outputs and sign in as `root`. With the GatewayLoadBalancer test app, also open `glbTestAppUrl`.
+2. **Basics:** pick the region and the scenario (*Two NICs*, *Active-Active* or *Gateway Load Balancer*); each shows what it deploys.
+3. **Firewall:** VM name, [size, disk type, accelerated networking](#sizing-zones-and-spot), availability zones or Spot, and the **OPNsense root password**.
+4. **Add-ons:** the Gateway LB [test application](#glb-test-app) (on by default) or the Windows management VM.
+5. **Networking:** a new or existing VNet and subnets, the public IP (new, existing, or none for TwoNics), and your **management source IP**.
+6. **Advanced** (script URL, agent version: leave the defaults) and **Tags**, then create.
+7. After about 10 minutes (TwoNics) or 20 minutes (Active-Active, GatewayLoadBalancer), open the WebGUI URL from the deployment outputs and sign in as `root`. With the GatewayLoadBalancer test app, also open `glbTestAppUrl`.
 
 ### Azure CLI
 
@@ -184,6 +187,11 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `virtualMachineName` | *(required)* | Firewall VM name. Active-Active and GatewayLoadBalancer append `-Primary` and `-Secondary` |
 | `virtualMachineSize` | `Standard_B2s` | Any x64 size with Generation 2 support and 2 NICs (every current x64 size qualifies); the portal hides ARM64 and Generation 1-only sizes. B-series for labs, D-series (for example `Standard_D2as_v5`, `Standard_D4as_v5`) for steady throughput. See [Sizing, zones and Spot](#sizing-zones-and-spot) |
 | `UseAvailabilityZones` | `false` | Put the OPNsense VMs in [availability zones](#sizing-zones-and-spot): TwoNics zone 1; HA pairs Primary zone 1, Secondary zone 2. The OPNsense public IP becomes zone-redundant |
+| `OsDiskType` | `Premium_LRS` | OPNsense OS disk: `Premium_LRS`, `StandardSSD_LRS` or `Standard_LRS`. Premium needs a size with premium storage (an `s` in the name) |
+| `EnableAcceleratedNetworking` | `false` | Accelerated networking (SR-IOV) on the OPNsense NICs. The size must support it (most D-series and newer; not B-series v1) |
+| `PublicIPOption` | `new` | OPNsense public IP: `new`, `existing` (set `existingPublicIPId`: Standard, static, unused, same region) or `none` (TwoNics only: WebGUI reachable from the VNet only, and the untrusted subnet needs its own outbound internet access, for example a NAT gateway) |
+| `PublicIPName`, `existingPublicIPId` | | Name of a new public IP (default `<virtualMachineName>-PublicIP`), or the resource ID of an existing one |
+| `Tags`, `TagsByResource` | `{}` | Tags for every resource the template creates; `TagsByResource` (what the portal's *Tags* step sends) sets them per resource type and wins over `Tags` |
 | `UseSpotInstances` | `false` | Deploy the OPNsense VMs as [Azure Spot VMs](#sizing-zones-and-spot) (labs and tests only: they can be evicted). A B-series size is replaced by `Standard_D2as_v5` |
 | `OpnSensePassword` | `opnsense` | Root password for the WebGUI and SSH (8–72 characters). In Active-Active and GatewayLoadBalancer it is also the HA sync password, and the [GLB test VM](#glb-test-app)'s `azureuser` password when it has 3 of lowercase, uppercase, digit and special character |
 | `ManagementSourceIP` | `*` | Public IP or CIDR allowed to reach the WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the Windows VM. `*` allows any source. If you publish your own service on TCP 443 or 22 through the firewall, keep `*` or add an NSG rule for it |

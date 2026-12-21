@@ -23,6 +23,12 @@ param Location string = resourceGroup().location
 param zone string = ''
 @sys.description('Deploy the VM as an Azure Spot VM (evicted with Deallocate when Azure needs the capacity; no price cap).')
 param useSpot bool = false
+@sys.description('Tags per resource type, for example {"Microsoft.Compute/virtualMachines": {...}}.')
+param tagsByType object = {}
+@sys.description('OS disk type: Premium_LRS, StandardSSD_LRS or Standard_LRS.')
+param osDiskType string = 'Premium_LRS'
+@sys.description('Enable accelerated networking on both NICs (the VM size must support it).')
+param acceleratedNetworking bool = false
 
 var untrustedNicName = '${virtualMachineName}-Untrusted-NIC'
 var trustedNicName = '${virtualMachineName}-Trusted-NIC'
@@ -46,6 +52,8 @@ module untrustedNic '../vnet/nic.bicep' = {
     nsgId: nsgId
     loadBalancerBackendAddressPoolId: ExternalLoadBalancerBackendAddressPoolId
     loadBalancerInboundNatRules: ExternalloadBalancerInboundNatRulesId
+    tags: tagsByType[?'Microsoft.Network/networkInterfaces'] ?? {}
+    enableAcceleratedNetworking: acceleratedNetworking
   }
 }
 
@@ -59,12 +67,15 @@ module trustedNic '../vnet/nic.bicep' = if(multiNicSupport){
     nsgId: nsgId
     loadBalancerBackendAddressPoolId: InternalLoadBalancerBackendAddressPoolId
     privateIPAddress: trustedNicPrivateIP
+    tags: tagsByType[?'Microsoft.Network/networkInterfaces'] ?? {}
+    enableAcceleratedNetworking: acceleratedNetworking
   }
 }
 
 resource OPNsense 'Microsoft.Compute/virtualMachines@2023-07-01' = {
   name: virtualMachineName
   location: Location
+  tags: tagsByType[?'Microsoft.Compute/virtualMachines'] ?? {}
   zones: empty(zone) ? null : [
     zone
   ]
@@ -90,6 +101,9 @@ resource OPNsense 'Microsoft.Compute/virtualMachines@2023-07-01' = {
     storageProfile: {
       osDisk: {
         createOption: 'FromImage'
+        managedDisk: {
+          storageAccountType: osDiskType
+        }
       }
       imageReference: {
         publisher: freebsdImage.publisher
@@ -133,6 +147,7 @@ resource vmext 'Microsoft.Compute/virtualMachines/extensions@2023-07-01' = {
   parent: OPNsense
   name: 'CustomScript'
   location: Location
+  tags: tagsByType[?'Microsoft.Compute/virtualMachines'] ?? {}
   properties: {
     publisher: 'Microsoft.OSTCExtensions'
     type: 'CustomScriptForLinux'
