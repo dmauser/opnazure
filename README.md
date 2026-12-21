@@ -183,6 +183,8 @@ The setup downloads OPNsense and its packages from the internet, so the firewall
 > [!IMPORTANT]
 > **You need a jump box.** Without a public IP the WebGUI and SSH are reachable only from inside the VNet (or a peered one), at the untrusted NIC's private IP: the deployment output `opnSenseWebGuiAccess` (portal: the deployment's **Outputs**) gives the address to open. Use a VM there, reached through [Azure Bastion](https://learn.microsoft.com/azure/bastion/bastion-overview), a VPN or its own public IP. The Windows management VM add-on (`DeployWindows`) works as one: RDP to its public IP, then open the address from `opnSenseWebGuiAccess`.
 
+After the setup the firewall still needs outbound internet access for OPNsense updates. With `setupOnly` in a VNet the template creates, it gets Azure's implicit [default outbound access](https://learn.microsoft.com/azure/virtual-network/ip-services/default-outbound-access) (tested: the firmware update check works). Microsoft is retiring that access for new VNets, and existing VNets may have private subnets, so for production give the untrusted subnet an explicit outbound method such as a [NAT gateway](https://learn.microsoft.com/azure/nat-gateway/nat-overview).
+
 Active-Active and GatewayLoadBalancer always need a public IP, for the external load balancer.
 
 <a id="sizing-zones-and-spot"></a>**Sizing, zones and Spot:**
