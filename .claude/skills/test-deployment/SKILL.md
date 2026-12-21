@@ -101,6 +101,8 @@ URLs: TwoNics `https://<pip>`; Active-Active Primary `https://<pip>:50443`, Seco
 
 **GatewayLoadBalancer** (same URLs as Active-Active): with `DeployGLBTestApp=true` (default),
 `curl` the `glbTestAppUrl` output: HTTP 200 proves the data path and the preconfigured rules.
+Output `glbTestAppLogin` must say the VM got the OPNsense password when `OpnSensePassword` has 3 of
+lowercase/uppercase/digit/special (a random one otherwise, e.g. with the default `opnsense`).
 With `DeployGLBTestApp=false`, check the firewalls have no `GLB test app` rules, then chain a
 consumer Standard LB to output `gatewayLoadBalancerFrontendId` (Ubuntu + nginx, e.g. dmauser/azure-gateway-lb
 `bicep/consumer-vm.bicep`), confirm `curl` times out (default deny), add rules on the Primary

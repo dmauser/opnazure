@@ -39,9 +39,12 @@ This template creates a FreeBSD 15.1 VM from the Azure Marketplace and converts 
 ### Azure portal
 
 1. Click **Deploy to Azure** above.
-2. Pick the scenario (*TwoNics*, *Active-Active* or *GatewayLoadBalancer*), the VM name and size, an **OPNsense password** and your **management source IP**. For GatewayLoadBalancer, keep or uncheck **Deploy a test application** ([what it does](#glb-test-app)).
-3. Choose a new VNet or your existing VNet and subnets, then create.
-4. After about 10 minutes (TwoNics) or 20 minutes (Active-Active, GatewayLoadBalancer), open the WebGUI URL from the deployment outputs and sign in as `root`. With the GatewayLoadBalancer test app, also open `glbTestAppUrl`.
+2. **Basics:** pick the region and the scenario (*Two NICs*, *Active-Active* or *Gateway Load Balancer*); each shows what it deploys.
+3. **Firewall:** VM name, [size, disk type, accelerated networking](#sizing-zones-and-spot), availability zones or Spot, and the **OPNsense root password**.
+4. **Add-ons:** the Gateway LB [test application](#glb-test-app) (on by default) or the Windows management VM.
+5. **Networking:** a new or existing VNet and subnets, the public IP (new, existing, or none for TwoNics: then a [jump box](#no-public-ip) is needed for the WebGUI), and your **management source IP**.
+6. **Advanced** (script URL, agent version: leave the defaults) and **Tags**, then create.
+7. After about 10 minutes (TwoNics) or 20 minutes (Active-Active, GatewayLoadBalancer), open the WebGUI URL from the deployment outputs and sign in as `root`. With the GatewayLoadBalancer test app, also open `glbTestAppUrl`.
 
 ### Azure CLI
 
@@ -152,11 +155,43 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
 
 <a id="glb-test-app"></a>**GatewayLoadBalancer test app** (`DeployGLBTestApp`, on by default; the portal checkbox *Deploy a test application chained to the Gateway Load Balancer*): a ready-made consumer that shows traffic passing through the firewalls.
 
-- **What it deploys**, in the same resource group: VNet `GLB-TestApp-VNET` (`10.100.0.0/16`, not peered, so it can't clash with your networks), an NSG that allows only TCP 80 from the internet, Ubuntu 24.04 VM `GLB-TestApp-VM` (`Standard_B1s`, no public IP, no SSH exposed) running a small web page, and Standard public load balancer `GLB-TestApp-LoadBalance` whose frontend is **chained to the Gateway LB**.
+- **What it deploys**, in the same resource group: VNet `GLB-TestApp-VNET` (address space `GLBTestAppVnetAddress`, default `10.100.0.0/16`; the app subnet is its first /24, or the whole VNet when it is a /24 or smaller. It is not peered, so it can't clash with your networks), an NSG that allows only TCP 80 from the internet, Ubuntu 24.04 VM `GLB-TestApp-VM` (`Standard_B1s`, no public IP, no SSH exposed) running a small web page, and Standard public load balancer `GLB-TestApp-LoadBalance` whose frontend is **chained to the Gateway LB**.
 - **Firewall rules it adds** on both firewalls: *GLB test app: allow HTTP from the internet (glbext)* (pass TCP 80 in on glbext) and *GLB test app: allow traffic from the application side (glbint)* (pass any in on glbint). Without the test app they are not created, and the firewalls start with default deny.
 - **Try it:** open the `glbTestAppUrl` output (`http://<test app public IP>/`). The page says which VM served it; each request went through one of the firewalls in VXLAN. To see the packets, run *Interfaces › Diagnostics › Packet Capture* on `vxlan1` and `vxlan0`: each request shows up on vxlan1 (glbext), then vxlan0 (glbint).
 - **Remove it later:** delete the two rules on the Primary and synchronize (the firewalls go back to default deny), then delete the `GLB-TestApp-*` resources. Deleting the test app's load balancer first is the clean way: it removes the chain.
+- **Sign in to the test VM:** user `azureuser`, password = your `OpnSensePassword` when Azure accepts it as a Linux password (at least 3 of: lowercase, uppercase, digit, special character). With the default `opnsense`, or another password that doesn't qualify, the VM gets a random password instead and the deployment still succeeds; the `glbTestAppLogin` output says which one it got. The VM has no public IP and its NSG allows only TCP 80, so sign in through:
+  - **Serial Console** (no extra resources): portal › `GLB-TestApp-VM` › *Help* › *Serial console*, or `az serial-console connect -g <rg> -n GLB-TestApp-VM` (needs the `serial-console` CLI extension). Boot diagnostics is already enabled.
+  - **Azure Bastion**: add an `AzureBastionSubnet` (/26 or larger) to `GLB-TestApp-VNET` and deploy Bastion there; with a VNet of /24 or smaller there is no room, so pick a larger `GLBTestAppVnetAddress`.
+  - **Run Command**, to run a command without signing in: `az vm run-command invoke -g <rg> -n GLB-TestApp-VM --command-id RunShellScript --scripts "systemctl status testapp"`.
+  - To set or reset the password: `az vm user update -g <rg> -n GLB-TestApp-VM -u azureuser -p <new password>`.
+  
+  The VM has no outbound internet access (the test VNet has no NAT), so `apt` doesn't work from it.
+- **Its address space:** set *Test application VNet address space* in the portal (shown under the checkbox), or pass `GLBTestAppVnetAddress=<CIDR>` (/8 to /29). The firewall rules don't depend on it.
 - **Opt out:** uncheck the box in the portal, or pass `DeployGLBTestApp=false`. The firewall pair is deployed alone, with no rules, ready for your own application.
+
+<a id="no-public-ip"></a>
+
+### Firewall without a public IP (TwoNics)
+
+The setup downloads OPNsense and its packages from the internet, so the firewall needs outbound internet access while it is installed. Two options leave it without a public IP afterwards:
+
+| `PublicIPOption` | During setup | After deployment |
+|---|---|---|
+| `setupOnly` (wizard: *None* + *Temporary public IP*, recommended) | A public IP (`<virtualMachineName>-SetupPublicIP`) on the untrusted NIC | Detached from the firewall. It stays in the resource group, and is billed, until you delete it: run the command in the `setupPublicIPDeleteCommand` output |
+| `none` (wizard: *None* + *I provide outbound access*) | No public IP: the untrusted subnet must already reach the internet (a NAT gateway, or a route to a firewall that allows it), or the setup cannot download OPNsense and the deployment fails | No public IP |
+
+> [!IMPORTANT]
+> **You need a jump box.** Without a public IP the WebGUI and SSH are reachable only from inside the VNet (or a peered one), at the untrusted NIC's private IP: the deployment output `opnSenseWebGuiAccess` (portal: the deployment's **Outputs**) gives the address to open. Use a VM there, reached through [Azure Bastion](https://learn.microsoft.com/azure/bastion/bastion-overview), a VPN or its own public IP. The Windows management VM add-on (`DeployWindows`) works as one: RDP to its public IP, then open the address from `opnSenseWebGuiAccess`.
+
+After the setup the firewall still needs outbound internet access for OPNsense updates. With `setupOnly` in a VNet the template creates, it gets Azure's implicit [default outbound access](https://learn.microsoft.com/azure/virtual-network/ip-services/default-outbound-access) (tested: the firmware update check works). Microsoft is retiring that access for new VNets, and existing VNets may have private subnets, so for production give the untrusted subnet an explicit outbound method such as a [NAT gateway](https://learn.microsoft.com/azure/nat-gateway/nat-overview).
+
+Active-Active and GatewayLoadBalancer always need a public IP, for the external load balancer.
+
+<a id="sizing-zones-and-spot"></a>**Sizing, zones and Spot:**
+
+- **VM size** (`virtualMachineSize`, portal *Virtual machine size*): any x64 size that supports Generation 2 VMs works; the portal lists the recommended ones first and hides ARM64 and Generation 1-only sizes, which the FreeBSD image can't run on. The default `Standard_B2s` is the cheapest for labs. B-series v1 retires in 2028: `Standard_B2s_v2` or `Standard_B2as_v2` are the newer burstable sizes, and D-series sizes (`Standard_D2as_v5`, `Standard_D4as_v5`, …) give steady throughput for production. Check your vCPU quota for the size family.
+- **Availability zones** (`UseAvailabilityZones`, portal checkbox *Place the OPNsense VMs in availability zones*): TwoNics goes to zone 1; in Active-Active and GatewayLoadBalancer the Primary goes to zone 1 and the Secondary to zone 2, so a zone failure leaves one firewall running and the load balancers move traffic to it. The OPNsense public IP is created zone-redundant; the Standard load balancers are zone-redundant either way. The region and the size must support zones (`az vm list-skus -l <region> --size <size> --query "[].locationInfo[].zones"`). It is set at creation: an existing deployment can't be moved into zones by redeploying.
+- **Spot VMs** (`UseSpotInstances`, portal checkbox *Use Azure Spot VMs for OPNsense*): the OPNsense VMs are created as Spot VMs with eviction policy *Deallocate* and no price cap, so they cost much less but Azure can stop them whenever it needs the capacity, both HA members included. Start them again from the portal or with `az vm start`. Spot doesn't support B-series sizes, so a B-series `virtualMachineSize` is replaced by `Standard_D2as_v5` (the `firewallVmSize` output shows the size used). Only some subscription types offer Spot (Enterprise Agreement, pay-as-you-go, sponsored, CSP) and it uses the separate *Low-priority vCPUs* quota. On other subscriptions (for example Visual Studio / MSDN) Azure refuses every Spot size with a misleading `SkuNotAvailable` ... *Capacity Restrictions* error: deploy without Spot there. The same error on a supported subscription means there is no Spot capacity for that size in the region right now: pick another size or region. Prices and eviction rates per size: portal › *Virtual machines* › *Create* › *Azure Spot instance* › *See historical pricing and eviction rates*. The Windows VM and the GatewayLoadBalancer test app stay regular VMs.
 
 **How it is installed:** after the VM is created, a Custom Script extension downloads [`scripts/configureopnsense.sh`](scripts/configureopnsense.sh), which writes the OPNsense configuration, runs opnsense-bootstrap and installs the Azure Linux Agent. The opnsense-bootstrap script and the Azure Linux Agent source are pinned to a tested version and checked against a SHA-256 before they run; OPNsense packages are verified by `pkg` with the OPNsense signing keys. The deployment finishes when the script is done; the VM reboots into OPNsense about a minute later.
 
@@ -168,8 +203,15 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 |---|---|---|
 | `scenarioOption` | `TwoNics` | `TwoNics`, `Active-Active` or `GatewayLoadBalancer` |
 | `virtualMachineName` | *(required)* | Firewall VM name. Active-Active and GatewayLoadBalancer append `-Primary` and `-Secondary` |
-| `virtualMachineSize` | `Standard_B2s` | Must support 2 NICs |
-| `OpnSensePassword` | `opnsense` | Root password for the WebGUI and SSH (8–72 characters). In Active-Active it is also the HA sync password |
+| `virtualMachineSize` | `Standard_B2s` | Any x64 size with Generation 2 support and 2 NICs (every current x64 size qualifies); the portal hides ARM64 and Generation 1-only sizes. B-series for labs, D-series (for example `Standard_D2as_v5`, `Standard_D4as_v5`) for steady throughput. See [Sizing, zones and Spot](#sizing-zones-and-spot) |
+| `UseAvailabilityZones` | `false` | Put the OPNsense VMs in [availability zones](#sizing-zones-and-spot): TwoNics zone 1; HA pairs Primary zone 1, Secondary zone 2. The OPNsense public IP becomes zone-redundant |
+| `OsDiskType` | `Premium_LRS` | OPNsense OS disk: `Premium_LRS`, `StandardSSD_LRS` or `Standard_LRS`. Premium needs a size with premium storage (an `s` in the name) |
+| `EnableAcceleratedNetworking` | `false` | Accelerated networking (SR-IOV) on both OPNsense NICs. Needs a size with **4 or more vCPUs** that supports it (for example `Standard_D4as_v5`): 2 vCPU sizes allow it on only one NIC, so the deployment fails, and B-series v1 doesn't support it |
+| `PublicIPOption` | `new` | OPNsense public IP: `new`, `existing` (set `existingPublicIPId`: Standard, static, unused, same region), or for TwoNics only `setupOnly` (a public IP for the setup, detached afterwards) or `none` (you provide outbound access). Without a public IP you need a **jump box** to reach the WebGUI: see [Firewall without a public IP](#no-public-ip) |
+| `PublicIPName`, `existingPublicIPId` | | Name of a new public IP (default `<virtualMachineName>-PublicIP`), or the resource ID of an existing one |
+| `Tags`, `TagsByResource` | `{}` | Tags for every resource the template creates; `TagsByResource` (what the portal's *Tags* step sends) sets them per resource type and wins over `Tags` |
+| `UseSpotInstances` | `false` | Deploy the OPNsense VMs as [Azure Spot VMs](#sizing-zones-and-spot) (labs and tests only: they can be evicted). A B-series size is replaced by `Standard_D2as_v5` |
+| `OpnSensePassword` | `opnsense` | Root password for the WebGUI and SSH (8–72 characters). In Active-Active and GatewayLoadBalancer it is also the HA sync password, and the [GLB test VM](#glb-test-app)'s `azureuser` password when it has 3 of lowercase, uppercase, digit and special character. Secure: not recorded in the deployment's parameters |
 | `ManagementSourceIP` | `*` | Public IP or CIDR allowed to reach the WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the Windows VM. `*` allows any source. If you publish your own service on TCP 443 or 22 through the firewall, keep `*` or add an NSG rule for it |
 | `OpnVersion` | `26.7` | OPNsense series to install. Must be 26.7 or later ([why](#known-limitations)) |
 | `AcceptFreeBSDTerms` | `true` | Accept the FreeBSD image terms during deployment (needs subscription-scope rights) |
@@ -178,6 +220,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `existingUntrustedSubnetName`, `existingTrustedSubnetName` | | Subnet names when using an existing VNet |
 | `DeployWindows` | `false` | Deploy the optional Windows 11 management VM (ignored with GatewayLoadBalancer) |
 | `DeployGLBTestApp` | `true` | GatewayLoadBalancer only: deploy the [test app](#glb-test-app) chained to the Gateway LB and add firewall rules that let TCP 80 reach it. `false` = firewall pair only, default deny |
+| `GLBTestAppVnetAddress` | `10.100.0.0/16` | GatewayLoadBalancer with `DeployGLBTestApp`: test app VNet address space (/8 to /29); the app subnet is its first /24, or the whole VNet when smaller |
 | `WinUsername`, `WinPassword` | | Windows VM admin credentials (required when `DeployWindows` is `true`) |
 | `DeployWindowsSubnet` | `10.0.2.0/24` | Windows VM subnet prefix (new VNet) |
 | `existingWindowsSubnet` | | Windows VM subnet name (existing VNet) |
@@ -190,10 +233,15 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 |---|---|
 | `publicIPAddress` | Public IP of the firewall (TwoNics) or of the external load balancer (Active-Active, GatewayLoadBalancer) |
 | `opnSenseWebGuiUrls` | WebGUI URL(s) |
+| `opnSenseWebGuiAccess` | How to open the WebGUI, in one sentence (with no public IP: the private address to open from a jump box) |
+| `securityReminders` | What still needs securing: the default `opnsense` password, or a WebGUI open to the internet (`ManagementSourceIP=*`). Empty when there is nothing |
+| `setupPublicIPDeleteCommand` | `PublicIPOption=setupOnly`: command that deletes the detached setup public IP |
 | `trustedNextHopIP` | IP to use as next hop in your route tables (empty for GatewayLoadBalancer) |
 | `gatewayLoadBalancerFrontendId` | GatewayLoadBalancer: frontend IP configuration ID to chain your load balancer or public IP to |
 | `gatewayLoadBalancerFrontendIP` | GatewayLoadBalancer: Gateway LB frontend IP (VXLAN remote endpoint) |
 | `glbTestAppUrl` | GatewayLoadBalancer with `DeployGLBTestApp`: URL of the test app, served through the firewalls |
+| `firewallVmSize` | Size the OPNsense VMs were deployed with (differs from `virtualMachineSize` when Spot replaced a B-series size) |
+| `glbTestAppLogin` | GatewayLoadBalancer with `DeployGLBTestApp`: [how to sign in](#glb-test-app) to the test VM (`azureuser`, and whether it got the OPNsense password or a random one) |
 
 ## After deployment
 
@@ -302,10 +350,17 @@ Both deployment tests run [`deployment-test.yml`](.github/workflows/deployment-t
 
 ### Dec-2026
 
-- New **GatewayLoadBalancer** scenario: an OPNsense HA pair behind an Azure Gateway Load Balancer with the VXLAN tunnels, bridge and MTU preconfigured (ported from [azure-gateway-lb](https://github.com/dmauser/azure-gateway-lb)). It deploys a test app chained to the Gateway LB by default, with firewall rules for TCP 80 (`DeployGLBTestApp`).
+- Firewall and outbound NAT rules ship in OPNsense's current rule format, so they are editable in **Firewall > Rules** from the start (no legacy rules to migrate).
+- New **GatewayLoadBalancer** scenario: an OPNsense HA pair behind an Azure Gateway Load Balancer with the VXLAN tunnels, bridge and MTU preconfigured (ported from [azure-gateway-lb](https://github.com/dmauser/azure-gateway-lb)). It deploys a test app chained to the Gateway LB by default, with firewall rules for TCP 80 (`DeployGLBTestApp`), in its own VNet (`GLBTestAppVnetAddress`, default 10.100.0.0/16); the test VM uses the OPNsense password when it meets Azure's rules (output `glbTestAppLogin`).
 - **OPNsense 26.7** is the default, installed on **FreeBSD 15.1** (publisher `freebsd`). Windows management VM updated to Windows 11 25H2.
 - New `ManagementSourceIP` parameter restricts the WebGUI, SSH and the Windows VM's RDP to your IP.
 - The opnsense-bootstrap script and the Azure Linux Agent source are pinned to tested versions and SHA-256 checked before they run.
+- New options: **availability zones** for the OPNsense VMs (`UseAvailabilityZones`) and **Azure Spot VMs** for labs (`UseSpotInstances`); the portal's size picker recommends more sizes and hides the ones the FreeBSD image can't run on.
+- New options: **OS disk type** (`OsDiskType`), **accelerated networking** (`EnableAcceleratedNetworking`, needs a 4+ vCPU size) and **tags** for all resources or per resource type (`Tags`, `TagsByResource`).
+- Public IP choice (`PublicIPOption`): new, **existing** (`existingPublicIPId`), or for TwoNics **none**, with an optional [temporary public IP for the setup](#no-public-ip) that is detached afterwards (`setupOnly`). Without a public IP the WebGUI needs a jump box; the Windows management VM works as one.
+- New outputs: `opnSenseWebGuiAccess` (how to reach the WebGUI in this deployment), `securityReminders`, `setupPublicIPDeleteCommand` and `firewallVmSize`.
+- Redesigned portal wizard: Basics, Firewall, Add-ons, Networking, Advanced and Tags steps, a description of each scenario, and warnings for Spot, the default password, open management access and deployments without a public IP.
+- Fixed: the OPNsense password (base64) was recorded in the deployment's parameters, readable by anyone with read access to the resource group. It is now passed as a secure parameter.
 - New `OpnSensePassword` parameter sets the root password (and the HA sync password in Active-Active) at deployment time.
 - The deployment can accept the FreeBSD image terms itself (`AcceptFreeBSDTerms`, on by default).
 - Fixed: script arguments could shift when an optional value was empty, so TwoNics and the Active-Active Secondary always kept the default password.
