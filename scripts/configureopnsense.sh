@@ -363,6 +363,25 @@ fi
 
 sed -i "" 's/ResourceDisk.EnableSwap=y/ResourceDisk.EnableSwap=n/' /usr/local/etc/waagent.conf
 
+# Run Command (az vm run-command) uses the RunCommandLinux extension, a Linux
+# binary: enable FreeBSD's Linux ABI (rc.d/linux loads linux64, sets the ELF
+# fallback brand and mounts linprocfs). Its bash shim also calls GNU
+# 'date --utc --iso-8601=seconds', so a wrapper first in the agent's PATH
+# translates that for FreeBSD date.
+log "Enabling Linux binary compatibility for Run Command..."
+sysrc linux_enable=YES
+mkdir -p /usr/local/libexec/waagent-compat
+cat > /usr/local/libexec/waagent-compat/date <<'EOL'
+#!/bin/sh
+# GNU date compatibility for Linux extension scripts started by waagent
+case "$*" in
+    *--iso-8601=seconds*) exec /bin/date -u +%Y-%m-%dT%H:%M:%S+00:00 ;;
+esac
+exec /bin/date "$@"
+EOL
+chmod +x /usr/local/libexec/waagent-compat/date
+sysrc waagent_env="PATH=/usr/local/libexec/waagent-compat:/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin"
+
 log "Installing waagent actions configuration..."
 fetch_or_die "${OPN_SCRIPT_URI}actions_waagent.conf"
 cp actions_waagent.conf /usr/local/opnsense/service/conf/actions.d
