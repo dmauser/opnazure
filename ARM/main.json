@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "2393968670698726746"
+      "templateHash": "13724826944471266125"
     }
   },
   "parameters": {
@@ -202,6 +202,13 @@
       "defaultValue": "2.15.0.1",
       "metadata": {
         "description": "Azure WALinux agent Version"
+      }
+    },
+    "EnableRunCommand": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Set up Azure Run Command on the firewalls, so az vm run-command (and the portal's Run command blade) can run shell commands as root through the VM agent. It enables FreeBSD's Linux binary compatibility (linux64 kernel module and linprocfs mounts), because the RunCommandLinux extension is a Linux program, and adds two small GNU-compatible wrappers (date, readlink) to the agent's PATH. The VM agent runs either way. Set to false to keep the Linux compatibility layer off the firewall."
       }
     },
     "OpnSensePassword": {
@@ -1822,6 +1829,7 @@
               "OpnConfigURI": "[parameters('OpnConfigURI')]",
               "OpnVersion": "[parameters('OpnVersion')]",
               "WALinuxVersion": "[parameters('WALinuxVersion')]",
+              "RunCommand": "[if(parameters('EnableRunCommand'), '1', '0')]",
               "OpnType": "[if(variables('isGLB'), 'GLB-Secondary', 'Secondary')]",
               "TrustedSubnetName": "[format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName')))]",
               "WindowsSubnetName": "[if(variables('deployWindowsVM'), format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingWindowsSubnet'), variables('windowsvmsubnetname'))), '')]",
@@ -1884,7 +1892,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "81748437924278154"
+              "templateHash": "13530672393515215287"
             }
           },
           "parameters": {
@@ -2002,7 +2010,11 @@
           },
           "variables": {
             "untrustedNicName": "[format('{0}-Untrusted-NIC', parameters('virtualMachineName'))]",
-            "trustedNicName": "[format('{0}-Trusted-NIC', parameters('virtualMachineName'))]"
+            "trustedNicName": "[format('{0}-Trusted-NIC', parameters('virtualMachineName'))]",
+            "glbScriptArgs": "[if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\" \"{2}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBTestApp'), '0')))]",
+            "runCommandOff": "[equals(coalesce(tryGet(parameters('ShellScriptObj'), 'RunCommand'), '1'), '0')]",
+            "configUri": "[coalesce(tryGet(parameters('ShellScriptObj'), 'OpnConfigURI'), '')]",
+            "extraScriptArgs": "[if(or(or(not(empty(variables('glbScriptArgs'))), not(empty(variables('configUri')))), variables('runCommandOff')), format('{0}{1}{2}', if(empty(variables('glbScriptArgs')), ' \"\" \"\" \"\"', variables('glbScriptArgs')), if(and(empty(variables('configUri')), not(variables('runCommandOff'))), '', format(' \"{0}\"', variables('configUri'))), if(variables('runCommandOff'), ' \"0\"', '')), '')]"
           },
           "resources": [
             {
@@ -2070,7 +2082,7 @@
                 "autoUpgradeMinorVersion": false,
                 "settings": {},
                 "protectedSettings": {
-                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"{12}{13}''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('OpnSensePasswordB64'), if(and(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), empty(coalesce(tryGet(parameters('ShellScriptObj'), 'OpnConfigURI'), ''))), '', format(' \"{0}\" \"{1}\" \"{2}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBTestApp'), '0'))), if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'OpnConfigURI'), '')), '', format(' \"{0}\"', parameters('ShellScriptObj').OpnConfigURI)))]"
+                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"{12}''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('OpnSensePasswordB64'), variables('extraScriptArgs'))]"
                 }
               },
               "dependsOn": [
@@ -2444,6 +2456,7 @@
               "OpnConfigURI": "[parameters('OpnConfigURI')]",
               "OpnVersion": "[parameters('OpnVersion')]",
               "WALinuxVersion": "[parameters('WALinuxVersion')]",
+              "RunCommand": "[if(parameters('EnableRunCommand'), '1', '0')]",
               "OpnType": "[if(variables('isGLB'), 'GLB-Primary', 'Primary')]",
               "TrustedSubnetName": "[format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName')))]",
               "WindowsSubnetName": "[if(variables('deployWindowsVM'), format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingWindowsSubnet'), variables('windowsvmsubnetname'))), '')]",
@@ -2506,7 +2519,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "81748437924278154"
+              "templateHash": "13530672393515215287"
             }
           },
           "parameters": {
@@ -2624,7 +2637,11 @@
           },
           "variables": {
             "untrustedNicName": "[format('{0}-Untrusted-NIC', parameters('virtualMachineName'))]",
-            "trustedNicName": "[format('{0}-Trusted-NIC', parameters('virtualMachineName'))]"
+            "trustedNicName": "[format('{0}-Trusted-NIC', parameters('virtualMachineName'))]",
+            "glbScriptArgs": "[if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\" \"{2}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBTestApp'), '0')))]",
+            "runCommandOff": "[equals(coalesce(tryGet(parameters('ShellScriptObj'), 'RunCommand'), '1'), '0')]",
+            "configUri": "[coalesce(tryGet(parameters('ShellScriptObj'), 'OpnConfigURI'), '')]",
+            "extraScriptArgs": "[if(or(or(not(empty(variables('glbScriptArgs'))), not(empty(variables('configUri')))), variables('runCommandOff')), format('{0}{1}{2}', if(empty(variables('glbScriptArgs')), ' \"\" \"\" \"\"', variables('glbScriptArgs')), if(and(empty(variables('configUri')), not(variables('runCommandOff'))), '', format(' \"{0}\"', variables('configUri'))), if(variables('runCommandOff'), ' \"0\"', '')), '')]"
           },
           "resources": [
             {
@@ -2692,7 +2709,7 @@
                 "autoUpgradeMinorVersion": false,
                 "settings": {},
                 "protectedSettings": {
-                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"{12}{13}''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('OpnSensePasswordB64'), if(and(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), empty(coalesce(tryGet(parameters('ShellScriptObj'), 'OpnConfigURI'), ''))), '', format(' \"{0}\" \"{1}\" \"{2}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBTestApp'), '0'))), if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'OpnConfigURI'), '')), '', format(' \"{0}\"', parameters('ShellScriptObj').OpnConfigURI)))]"
+                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"{12}''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('OpnSensePasswordB64'), variables('extraScriptArgs'))]"
                 }
               },
               "dependsOn": [
@@ -3067,6 +3084,7 @@
               "OpnConfigURI": "[parameters('OpnConfigURI')]",
               "OpnVersion": "[parameters('OpnVersion')]",
               "WALinuxVersion": "[parameters('WALinuxVersion')]",
+              "RunCommand": "[if(parameters('EnableRunCommand'), '1', '0')]",
               "OpnType": "TwoNics",
               "TrustedSubnetName": "[format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName')))]",
               "WindowsSubnetName": "[if(variables('deployWindowsVM'), format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingWindowsSubnet'), variables('windowsvmsubnetname'))), '')]",
@@ -3123,7 +3141,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "81748437924278154"
+              "templateHash": "13530672393515215287"
             }
           },
           "parameters": {
@@ -3241,7 +3259,11 @@
           },
           "variables": {
             "untrustedNicName": "[format('{0}-Untrusted-NIC', parameters('virtualMachineName'))]",
-            "trustedNicName": "[format('{0}-Trusted-NIC', parameters('virtualMachineName'))]"
+            "trustedNicName": "[format('{0}-Trusted-NIC', parameters('virtualMachineName'))]",
+            "glbScriptArgs": "[if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\" \"{2}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBTestApp'), '0')))]",
+            "runCommandOff": "[equals(coalesce(tryGet(parameters('ShellScriptObj'), 'RunCommand'), '1'), '0')]",
+            "configUri": "[coalesce(tryGet(parameters('ShellScriptObj'), 'OpnConfigURI'), '')]",
+            "extraScriptArgs": "[if(or(or(not(empty(variables('glbScriptArgs'))), not(empty(variables('configUri')))), variables('runCommandOff')), format('{0}{1}{2}', if(empty(variables('glbScriptArgs')), ' \"\" \"\" \"\"', variables('glbScriptArgs')), if(and(empty(variables('configUri')), not(variables('runCommandOff'))), '', format(' \"{0}\"', variables('configUri'))), if(variables('runCommandOff'), ' \"0\"', '')), '')]"
           },
           "resources": [
             {
@@ -3309,7 +3331,7 @@
                 "autoUpgradeMinorVersion": false,
                 "settings": {},
                 "protectedSettings": {
-                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"{12}{13}''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('OpnSensePasswordB64'), if(and(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), empty(coalesce(tryGet(parameters('ShellScriptObj'), 'OpnConfigURI'), ''))), '', format(' \"{0}\" \"{1}\" \"{2}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBTestApp'), '0'))), if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'OpnConfigURI'), '')), '', format(' \"{0}\"', parameters('ShellScriptObj').OpnConfigURI)))]"
+                  "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" \"{3}\" \"{4}\" \"{5}\" \"{6}\" \"{7}\" \"{8}\" \"{9}\" \"{10}\" \"{11}\"{12}''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, parameters('ShellScriptObj').OpnType, if(not(empty(parameters('ShellScriptObj').TrustedSubnetName)), cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), ''), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('ShellScriptObj').opnSenseSecondarytrustedNicIP, parameters('OpnSensePasswordB64'), variables('extraScriptArgs'))]"
                 }
               },
               "dependsOn": [
