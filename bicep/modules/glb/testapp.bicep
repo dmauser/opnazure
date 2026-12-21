@@ -16,9 +16,15 @@ param gatewayLoadBalancerFrontendId string
 @secure()
 param adminPassword string
 param namePrefix string = 'GLB-TestApp'
+@sys.description('Address space of the test app VNet (/8 to /29).')
 param vnetAddress string = '10.100.0.0/16'
-param subnetAddress string = '10.100.0.0/24'
 param vmSize string = 'Standard_B1s'
+
+// Normalize the VNet prefix (10.100.1.0/16 -> 10.100.0.0/16); the app subnet is
+// its first /24, or the whole VNet when that is a /24 or smaller.
+var vnetCidr = parseCidr(vnetAddress)
+var vnetPrefix = '${vnetCidr.network}/${vnetCidr.cidr}'
+var subnetAddress = vnetCidr.cidr >= 24 ? vnetPrefix : cidrSubnet(vnetPrefix, 24, 0)
 
 var lbName = '${namePrefix}-LoadBalance'
 
@@ -69,7 +75,7 @@ resource vnet 'Microsoft.Network/virtualNetworks@2023-05-01' = {
   properties: {
     addressSpace: {
       addressPrefixes: [
-        vnetAddress
+        vnetPrefix
       ]
     }
     subnets: [
@@ -227,3 +233,5 @@ resource vm 'Microsoft.Compute/virtualMachines@2023-07-01' = {
 
 output url string = 'http://${pip.properties.ipAddress}/'
 output publicIPAddress string = pip.properties.ipAddress
+output vnetAddress string = vnetPrefix
+output subnetAddress string = subnetAddress

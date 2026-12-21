@@ -75,8 +75,11 @@ param existingWindowsSubnet string = ''
 @sys.description('In case of deploying Windows in a New VNet this will be the Windows VM Subnet Address Space')
 param DeployWindowsSubnet string = '10.0.2.0/24'
 
-@sys.description('GatewayLoadBalancer only: also deploy a test application (Ubuntu web server behind its own Standard public load balancer, in its own VNet 10.100.0.0/16) chained to the Gateway Load Balancer, and add firewall rules that let HTTP (TCP 80) reach it. Ignored for the other scenarios.')
+@sys.description('GatewayLoadBalancer only: also deploy a test application (Ubuntu web server behind its own Standard public load balancer, in its own VNet, GLBTestAppVnetAddress) chained to the Gateway Load Balancer, and add firewall rules that let HTTP (TCP 80) reach it. Ignored for the other scenarios.')
 param DeployGLBTestApp bool = true
+
+@sys.description('GatewayLoadBalancer with DeployGLBTestApp only: address space of the test application VNet, a /8 to /29 CIDR. Its first /24 (or the whole VNet when smaller) is the app subnet. The VNet is not peered with the firewall VNet, so it may overlap it.')
+param GLBTestAppVnetAddress string = '10.100.0.0/16'
 
 @sys.description('Source allowed to reach the OPNsense WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the optional Windows VM: a public IP or CIDR, for example 203.0.113.10/32. \'*\' (default) allows any source.')
 @minLength(1)
@@ -610,6 +613,7 @@ module glbTestApp 'modules/glb/testapp.bicep' = if (deployGLBTestApp) {
     Location: Location
     gatewayLoadBalancerFrontendId: resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', gatewayLoadBalanceName, gatewayLoadBalanceFIPConfName)
     adminPassword: TempPassword
+    vnetAddress: GLBTestAppVnetAddress
   }
   dependsOn: [
     glb
