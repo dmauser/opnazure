@@ -3,12 +3,24 @@
   "view": {
     "kind": "Form",
     "properties": {
-      "title": "OPNSense deployment",
+      "title": "OPNsense firewall on Azure",
       "steps": [
         {
-          "name": "OPNSenseScenario",
-          "label": "Deployment Scenarios",
+          "name": "basics",
+          "label": "Basics",
           "elements": [
+            {
+              "name": "intro",
+              "type": "Microsoft.Common.TextBlock",
+              "visible": true,
+              "options": {
+                "text": "Deploy OPNsense on Azure: a FreeBSD 15.1 marketplace VM converted to OPNsense during deployment (about 10 minutes for a single firewall, 20 for an HA pair). Pick the scenario here; the next steps cover the VMs, add-ons and networking.",
+                "link": {
+                  "label": "Documentation and architecture diagrams",
+                  "uri": "https://github.com/dmauser/opnazure#readme"
+                }
+              }
+            },
             {
               "name": "resourceScope",
               "type": "Microsoft.Common.ResourceScope",
@@ -30,452 +42,1074 @@
               }
             },
             {
-              "name": "scenarioOption",
-              "type": "Microsoft.Common.DropDown",
-              "label": "OPNSense Scenario",
-              "placeholder": "",
-              "defaultValue": "TwoNics",
-              "toolTip": "Select the OPNSense scenario. Active-Active, TwoNics, GatewayLoadBalancer",
-              "multiselect": false,
-              "selectAll": false,
-              "filter": false,
-              "filterPlaceholder": "",
-              "multiLine": true,
-              "defaultDescription": "Select the OPNSense scenario. Active-Active, TwoNics, GatewayLoadBalancer",
-              "constraints": {
-                "allowedValues": [
-                  {
-                    "label": "Active-Active",
-                    "description": "Active-Active OPNSense HA deployment. Two OPNSense nodes are deployed using External and Internal(HA) load balancers.",
-                    "value": "Active-Active"
+              "name": "scenario",
+              "type": "Microsoft.Common.Section",
+              "label": "Scenario",
+              "elements": [
+                {
+                  "name": "scenarioOption",
+                  "type": "Microsoft.Common.DropDown",
+                  "label": "Scenario",
+                  "placeholder": "",
+                  "defaultValue": "Two NICs: single firewall",
+                  "toolTip": "Topology to deploy. All scenarios support a new or an existing virtual network.",
+                  "multiselect": false,
+                  "selectAll": false,
+                  "filter": false,
+                  "filterPlaceholder": "",
+                  "multiLine": true,
+                  "defaultDescription": "Pick the topology that matches your design.",
+                  "constraints": {
+                    "allowedValues": [
+                      {
+                        "label": "Two NICs: single firewall",
+                        "value": "TwoNics",
+                        "description": "One OPNsense VM with an untrusted (WAN) NIC with a public IP and a trusted (LAN) NIC. Simplest and cheapest: labs and small sites."
+                      },
+                      {
+                        "label": "Active-Active: HA pair behind load balancers",
+                        "value": "Active-Active",
+                        "description": "Two OPNsense VMs behind an external Standard load balancer and an internal HA-ports load balancer, with CARP, pfsync and configuration sync preconfigured."
+                      },
+                      {
+                        "label": "Gateway Load Balancer: transparent HA pair",
+                        "value": "GatewayLoadBalancer",
+                        "description": "Two OPNsense VMs behind an Azure Gateway Load Balancer (VXLAN, bump-in-the-wire). Chain any Standard load balancer or public IP to it to inspect its traffic."
+                      }
+                    ],
+                    "required": true
                   },
-                  {
-                    "label": "TwoNics",
-                    "description": "Single OPNSense Deployment with 2 Nics in a Trusted and Untrusted Subnets.",
-                    "value": "TwoNics"
-                  },
-                  {
-                    "label": "GatewayLoadBalancer",
-                    "description": "Two OPNSense nodes in HA behind an Azure Gateway Load Balancer (VXLAN tunnels, bump-in-the-wire). Chain a consumer Standard Load Balancer frontend or public IP to the Gateway LB after deployment. The GLB frontend uses the 4th address of the Trusted-Subnet (.4 of a /24) and the NVAs the 5th/6th (.5/.6).",
-                    "value": "GatewayLoadBalancer"
+                  "visible": true
+                },
+                {
+                  "name": "scenarioInfo",
+                  "type": "Microsoft.Common.InfoBox",
+                  "visible": true,
+                  "options": {
+                    "icon": "Info",
+                    "text": "[if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),'Single firewall: 2 vCPUs with the default size. Route your workload subnets to the trusted NIC (output trustedNextHopIP).',if(equals(steps('basics').scenario.scenarioOption,'Active-Active'),'HA pair: 4 vCPUs with the default size. Route your workload subnets to the internal load balancer frontend (output trustedNextHopIP). WebGUI on ports 50443 (Primary) and 50444 (Secondary).','HA pair behind a Gateway Load Balancer: 4 vCPUs with the default size, plus 1 for the optional test application. The Gateway LB frontend takes the 4th address of the trusted subnet and the firewalls the 5th and 6th.'))]",
+                    "uri": "https://github.com/dmauser/opnazure#architecture"
                   }
-                ],
-                "required": true
-              },
-              "visible": true
-            },
-            {
-              "name": "AcceptFreeBSDTerms",
-              "type": "Microsoft.Common.CheckBox",
-              "label": "Accept the FreeBSD 15.1 marketplace image terms in this subscription",
-              "toolTip": "OPNsense is installed on the FreeBSD 15.1 image (publisher freebsd / offer freebsd-15_1 / plan 15_1-release-amd64-gen2-zfs). Its terms must be accepted once per subscription. Leave checked to accept them during deployment (requires permission to deploy at subscription scope). Uncheck if they are already accepted or you accept them yourself with: az vm image terms accept --urn freebsd:freebsd-15_1:15_1-release-amd64-gen2-zfs:15.1.0",
-              "defaultValue": true,
-              "constraints": {
-                "required": false
-              }
-            }
-          ]
-        },
-        {
-          "name": "VirtualMachineConfig",
-          "label": "Virtual Machine Settings",
-          "elements": [
-            {
-              "name": "vmName",
-              "type": "Microsoft.Common.TextBox",
-              "label": "Virtual Machine name",
-              "toolTip": "The name of the OPNSense Virtual Machine. In case of Active-Active scenario -Primary or -Secondary will be appended to the name",
-              "defaultValue": "OPNsense",
-              "constraints": {
-                "required": true,
-                "validations": []
-              }
-            },
-            {
-              "name": "vmSize",
-              "type": "Microsoft.Compute.SizeSelector",
-              "label": "Virtual machine size",
-              "toolTip": "The size of virtual machine to provision.",
-              "recommendedSizes": [
-                "Standard_B2s"
+                }
               ],
-              "constraints": {
-                "allowedSizes": []
-              },
-              "osPlatform": "Linux",
-              "count": "1",
-              "scope": {
-                "subscriptionId": "[steps('OPNSenseScenario').resourceScope.subscription.subscriptionId]",
-                "location": "[steps('OPNSenseScenario').resourceScope.location.name]"
-              }
-            },
-            {
-              "name": "OpnScriptURI",
-              "type": "Microsoft.Common.TextBox",
-              "label": "URL for OPNSense scritps. All required scripts will be downloaded from this URL and must end with /.",
-              "toolTip": "All scripts must be under this URL path, check the expected content under scripts folder in https://github.com/dmauser/opnazure/tree/master/scripts.",
-              "defaultValue": "https://raw.githubusercontent.com/dmauser/opnazure/master/scripts/"
-            },
-            {
-              "name": "ShellScriptName",
-              "type": "Microsoft.Common.TextBox",
-              "label": "Bootstrap script name to deploy OPNSense",
-              "toolTip": "The script must be under the previous URL path. Reference: https://github.com/dmauser/opnazure/blob/master/scripts/configureopnsense.sh",
-              "defaultValue": "configureopnsense.sh"
-            },
-            {
-              "name": "OpnVersion",
-              "type": "Microsoft.Common.TextBox",
-              "label": "OPNSense Version to deploy",
-              "toolTip": "OPNsense series to install, 26.7 or later (the VM uses FreeBSD 15.1, and an OPNsense series can only be installed on the FreeBSD major version it is built on). Latest: 26.7 Reference: https://docs.opnsense.org/releases.html",
-              "defaultValue": "26.7"
-            },
-            {
-              "name": "WALinuxVersion",
-              "type": "Microsoft.Common.TextBox",
-              "label": "Azure WALinux agent Version",
-              "toolTip": "Azure WALinux agent Releases. Only version number, dont add v at the begining. Latest: 2.15.0.1 Reference: https://github.com/Azure/WALinuxAgent/releases",
-              "defaultValue": "2.15.0.1"
-            },
-            {
-              "name": "OpnSensePassword",
-              "type": "Microsoft.Common.PasswordBox",
-              "label": {
-                "password": "OPNsense Admin Password",
-                "confirmPassword": "Confirm OPNsense Admin Password"
-              },
-              "toolTip": "Password for the OPNsense root/admin account (WebGUI and SSH). Minimum 8 characters. Default: opnsense. GatewayLoadBalancer test app: its VM (user azureuser) gets this password too when it has 3 of lowercase, uppercase, digit and special character; otherwise a random one (see the glbTestAppLogin output).",
-              "constraints": {
-                "required": false,
-                "regex": "^.{8,72}$",
-                "validationMessage": "Password must be between 8 and 72 characters (bcrypt limit)."
-              },
-              "options": {
-                "hideConfirmation": false
-              },
               "visible": true
             },
             {
-              "name": "ManagementSourceIP",
-              "type": "Microsoft.Common.TextBox",
-              "label": "Management source IP",
-              "defaultValue": "*",
-              "toolTip": "Public IP or CIDR allowed to reach the OPNsense WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the Windows VM. Example: 203.0.113.10/32. '*' allows any source (not recommended).",
-              "constraints": {
-                "required": true,
-                "regex": "^(\\*|(\\d{1,3}\\.){3}\\d{1,3}(/\\d{1,2})?)$",
-                "validationMessage": "Enter an IPv4 address, an IPv4 CIDR (for example 203.0.113.10/32) or *."
-              },
+              "name": "marketplace",
+              "type": "Microsoft.Common.Section",
+              "label": "Marketplace image",
+              "elements": [
+                {
+                  "name": "AcceptFreeBSDTerms",
+                  "type": "Microsoft.Common.CheckBox",
+                  "label": "Accept the FreeBSD 15.1 marketplace image terms in this subscription",
+                  "toolTip": "OPNsense is installed on the FreeBSD 15.1 image (publisher freebsd / offer freebsd-15_1 / plan 15_1-release-amd64-gen2-zfs). Its terms must be accepted once per subscription. Leave checked to accept them during deployment (requires permission to deploy at subscription scope). Uncheck if they are already accepted or you accept them yourself with: az vm image terms accept --urn freebsd:freebsd-15_1:15_1-release-amd64-gen2-zfs:15.1.0",
+                  "defaultValue": true,
+                  "constraints": {
+                    "required": false
+                  }
+                }
+              ],
               "visible": true
-            },
-            {
-              "name": "DeployGLBTestApp",
-              "type": "Microsoft.Common.CheckBox",
-              "label": "Deploy a test application chained to the Gateway Load Balancer",
-              "defaultValue": true,
-              "toolTip": "Deploys an Ubuntu web server (Standard_B1s) behind its own Standard public load balancer, in its own VNet (address space below, default 10.100.0.0/16), with the load balancer frontend chained to the Gateway Load Balancer. The firewalls get two pass rules so HTTP (TCP 80) reaches it: open the glbTestAppUrl output. Its VM signs in as azureuser with the OPNsense password (when that meets the Azure Linux password rules), through Serial Console: it has no public IP. Uncheck to deploy only the firewall pair, with no rules (default deny), and chain your own application.",
-              "constraints": {},
-              "visible": "[equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer')]"
-            },
-            {
-              "name": "GLBTestAppVnetAddress",
-              "type": "Microsoft.Common.TextBox",
-              "label": "Test application VNet address space",
-              "defaultValue": "10.100.0.0/16",
-              "toolTip": "CIDR of the test application VNet (/8 to /29). The app subnet is its first /24, or the whole VNet when it is a /24 or smaller. The VNet is not peered with the firewall VNet, so it may overlap it.",
-              "constraints": {
-                "required": true,
-                "regex": "^((25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1?\\d?\\d)/([89]|1\\d|2\\d)$",
-                "validationMessage": "Enter an IPv4 CIDR from /8 to /29, for example 10.100.0.0/16."
-              },
-              "visible": "[and(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualMachineConfig').DeployGLBTestApp)]"
-            },
-            {
-              "name": "DeployWindows",
-              "type": "Microsoft.Common.CheckBox",
-              "label": "Deploy Windows Management VM in a Management Subnet.",
-              "constraints": {},
-              "visible": "[not(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'))]"
-            },
-            {
-              "name": "WinUsername",
-              "type": "Microsoft.Compute.UserNameTextBox",
-              "label": "Username",
-              "toolTip": "Admin username for the machine",
-              "osPlatform": "Windows",
-              "constraints": {
-                "required": true
-              },
-              "visible": "[and(steps('VirtualMachineConfig').DeployWindows,not(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer')))]"
-            },
-            {
-              "name": "WinPassword",
-              "type": "Microsoft.Common.PasswordBox",
-              "label": {
-                "password": "Password",
-                "confirmPassword": "Confirm password"
-              },
-              "toolTip": "Admin password for the virtual machine",
-              "constraints": {
-                "required": true,
-                "regex": "^(?=.*[A-Z])(?=.*[.!@#$%^&*()-_=+])(?=.*[0-9])(?=.*[a-z]).{12,40}$",
-                "validationMessage": "Password must be at least 12 characters long, and contain upper case, lower case, number and symbol"
-              },
-              "options": {
-                "hideConfirmation": false
-              },
-              "visible": "[and(steps('VirtualMachineConfig').DeployWindows,not(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer')))]"
             }
           ]
         },
         {
-          "name": "VirtualNetworkConfig",
-          "label": "Virtual Network Settings",
+          "name": "firewall",
+          "label": "Firewall",
           "elements": [
             {
-              "name": "vnetActiveActiveWindows",
-              "type": "Microsoft.Network.VirtualNetworkCombo",
-              "label": {
-                "virtualNetwork": "Select an Existing VNet.",
-                "subnets": "Select an existing subnet"
-              },
-              "toolTip": {
-                "virtualNetwork": "Create a new VNet or select an existing one.",
-                "subnets": "Select subnet"
-              },
-              "defaultValue": {
-                "name": "OPN-VNET",
-                "addressPrefixSize": "/16"
-              },
-              "constraints": {
-                "minAddressPrefixSize": "/24"
-              },
-              "options": {
-                "hideExisting": false
-              },
-              "subnets": {
-                "Untrusted-Subnet": {
-                  "label": "Untrusted-Subnet",
-                  "defaultValue": {
-                    "name": "Untrusted-Subnet",
-                    "addressPrefixSize": "/24"
-                  },
+              "name": "vm",
+              "type": "Microsoft.Common.Section",
+              "label": "Virtual machine",
+              "elements": [
+                {
+                  "name": "vmName",
+                  "type": "Microsoft.Common.TextBox",
+                  "label": "Virtual machine name",
+                  "toolTip": "Name of the OPNsense VM. Active-Active and Gateway Load Balancer append -Primary and -Secondary.",
+                  "defaultValue": "OPNsense",
                   "constraints": {
-                    "minAddressPrefixSize": "/28"
+                    "required": true,
+                    "regex": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,48}[a-zA-Z0-9]$",
+                    "validationMessage": "1 to 50 letters, digits or hyphens, starting and ending with a letter or digit (HA pairs append -Primary and -Secondary)."
                   }
                 },
-                "Trusted-Subnet": {
-                  "label": "Trusted-Subnet",
-                  "defaultValue": {
-                    "name": "Trusted-Subnet",
-                    "addressPrefixSize": "/24"
-                  },
+                {
+                  "name": "vmSize",
+                  "type": "Microsoft.Compute.SizeSelector",
+                  "label": "Size",
+                  "toolTip": "Size of each OPNsense VM. Any x64 size with Generation 2 support works (ARM64 and Generation 1-only sizes are hidden: the FreeBSD image is x64 Gen2). B-series is the cheapest for labs; D-series (for example Standard_D2as_v5 or Standard_D4as_v5) for steady throughput. With Spot VMs, a B-series size is replaced by Standard_D2as_v5.",
+                  "recommendedSizes": [
+                    "Standard_B2s",
+                    "Standard_B2s_v2",
+                    "Standard_B2as_v2",
+                    "Standard_D2as_v5",
+                    "Standard_D2s_v5",
+                    "Standard_D4as_v5",
+                    "Standard_D4s_v5",
+                    "Standard_D8as_v5"
+                  ],
                   "constraints": {
-                    "minAddressPrefixSize": "/28"
+                    "allowedSizes": [],
+                    "excludedSizes": [
+                      "Standard_A1_v2",
+                      "Standard_A2_v2",
+                      "Standard_A2m_v2",
+                      "Standard_A4_v2",
+                      "Standard_A4m_v2",
+                      "Standard_A8_v2",
+                      "Standard_A8m_v2",
+                      "Standard_B16pls_v2",
+                      "Standard_B16ps_v2",
+                      "Standard_B2pls_v2",
+                      "Standard_B2ps_v2",
+                      "Standard_B2pts_v2",
+                      "Standard_B4pls_v2",
+                      "Standard_B4ps_v2",
+                      "Standard_B8pls_v2",
+                      "Standard_B8ps_v2",
+                      "Standard_D1",
+                      "Standard_D11",
+                      "Standard_D11_v2",
+                      "Standard_D11_v2_Promo",
+                      "Standard_D12",
+                      "Standard_D128pds_v7",
+                      "Standard_D128plds_v7",
+                      "Standard_D128pls_v7",
+                      "Standard_D128ps_v7",
+                      "Standard_D12_v2",
+                      "Standard_D12_v2_Promo",
+                      "Standard_D13",
+                      "Standard_D13_v2",
+                      "Standard_D13_v2_Promo",
+                      "Standard_D14",
+                      "Standard_D14_v2",
+                      "Standard_D14_v2_Promo",
+                      "Standard_D15_v2",
+                      "Standard_D16_v3",
+                      "Standard_D16pds_v5",
+                      "Standard_D16pds_v6",
+                      "Standard_D16pds_v7",
+                      "Standard_D16plds_v5",
+                      "Standard_D16plds_v6",
+                      "Standard_D16plds_v7",
+                      "Standard_D16pls_v5",
+                      "Standard_D16pls_v6",
+                      "Standard_D16pls_v7",
+                      "Standard_D16ps_v5",
+                      "Standard_D16ps_v6",
+                      "Standard_D16ps_v7",
+                      "Standard_D1_v2",
+                      "Standard_D1pds_v7",
+                      "Standard_D1plds_v7",
+                      "Standard_D1pls_v7",
+                      "Standard_D1ps_v7",
+                      "Standard_D2",
+                      "Standard_D2_v2",
+                      "Standard_D2_v2_Promo",
+                      "Standard_D2_v3",
+                      "Standard_D2pds_v5",
+                      "Standard_D2pds_v6",
+                      "Standard_D2pds_v7",
+                      "Standard_D2plds_v5",
+                      "Standard_D2plds_v6",
+                      "Standard_D2plds_v7",
+                      "Standard_D2pls_v5",
+                      "Standard_D2pls_v6",
+                      "Standard_D2pls_v7",
+                      "Standard_D2ps_v5",
+                      "Standard_D2ps_v6",
+                      "Standard_D2ps_v7",
+                      "Standard_D3",
+                      "Standard_D32_v3",
+                      "Standard_D32pds_v5",
+                      "Standard_D32pds_v6",
+                      "Standard_D32pds_v7",
+                      "Standard_D32plds_v5",
+                      "Standard_D32plds_v6",
+                      "Standard_D32plds_v7",
+                      "Standard_D32pls_v5",
+                      "Standard_D32pls_v6",
+                      "Standard_D32pls_v7",
+                      "Standard_D32ps_v5",
+                      "Standard_D32ps_v6",
+                      "Standard_D32ps_v7",
+                      "Standard_D3_v2",
+                      "Standard_D3_v2_Promo",
+                      "Standard_D4",
+                      "Standard_D48_v3",
+                      "Standard_D48pds_v5",
+                      "Standard_D48pds_v6",
+                      "Standard_D48pds_v7",
+                      "Standard_D48plds_v5",
+                      "Standard_D48plds_v6",
+                      "Standard_D48plds_v7",
+                      "Standard_D48pls_v5",
+                      "Standard_D48pls_v6",
+                      "Standard_D48pls_v7",
+                      "Standard_D48ps_v5",
+                      "Standard_D48ps_v6",
+                      "Standard_D48ps_v7",
+                      "Standard_D4_v2",
+                      "Standard_D4_v2_Promo",
+                      "Standard_D4_v3",
+                      "Standard_D4pds_v5",
+                      "Standard_D4pds_v6",
+                      "Standard_D4pds_v7",
+                      "Standard_D4plds_v5",
+                      "Standard_D4plds_v6",
+                      "Standard_D4plds_v7",
+                      "Standard_D4pls_v5",
+                      "Standard_D4pls_v6",
+                      "Standard_D4pls_v7",
+                      "Standard_D4ps_v5",
+                      "Standard_D4ps_v6",
+                      "Standard_D4ps_v7",
+                      "Standard_D5_v2",
+                      "Standard_D5_v2_Promo",
+                      "Standard_D64_v3",
+                      "Standard_D64pds_v5",
+                      "Standard_D64pds_v6",
+                      "Standard_D64pds_v7",
+                      "Standard_D64plds_v5",
+                      "Standard_D64plds_v6",
+                      "Standard_D64plds_v7",
+                      "Standard_D64pls_v5",
+                      "Standard_D64pls_v6",
+                      "Standard_D64pls_v7",
+                      "Standard_D64ps_v5",
+                      "Standard_D64ps_v6",
+                      "Standard_D64ps_v7",
+                      "Standard_D8_v3",
+                      "Standard_D8pds_v5",
+                      "Standard_D8pds_v6",
+                      "Standard_D8pds_v7",
+                      "Standard_D8plds_v5",
+                      "Standard_D8plds_v6",
+                      "Standard_D8plds_v7",
+                      "Standard_D8pls_v5",
+                      "Standard_D8pls_v6",
+                      "Standard_D8pls_v7",
+                      "Standard_D8ps_v5",
+                      "Standard_D8ps_v6",
+                      "Standard_D8ps_v7",
+                      "Standard_D96pds_v6",
+                      "Standard_D96pds_v7",
+                      "Standard_D96plds_v6",
+                      "Standard_D96plds_v7",
+                      "Standard_D96pls_v6",
+                      "Standard_D96pls_v7",
+                      "Standard_D96ps_v6",
+                      "Standard_D96ps_v7",
+                      "Standard_E128pds_v7",
+                      "Standard_E128ps_v7",
+                      "Standard_E16_v3",
+                      "Standard_E16pds_v5",
+                      "Standard_E16pds_v6",
+                      "Standard_E16pds_v7",
+                      "Standard_E16ps_v5",
+                      "Standard_E16ps_v6",
+                      "Standard_E16ps_v7",
+                      "Standard_E1pds_v7",
+                      "Standard_E1ps_v7",
+                      "Standard_E20_v3",
+                      "Standard_E20pds_v5",
+                      "Standard_E20ps_v5",
+                      "Standard_E2_v3",
+                      "Standard_E2pds_v5",
+                      "Standard_E2pds_v6",
+                      "Standard_E2pds_v7",
+                      "Standard_E2ps_v5",
+                      "Standard_E2ps_v6",
+                      "Standard_E2ps_v7",
+                      "Standard_E32_v3",
+                      "Standard_E32pds_v5",
+                      "Standard_E32pds_v6",
+                      "Standard_E32pds_v7",
+                      "Standard_E32ps_v5",
+                      "Standard_E32ps_v6",
+                      "Standard_E32ps_v7",
+                      "Standard_E48_v3",
+                      "Standard_E48pds_v6",
+                      "Standard_E48pds_v7",
+                      "Standard_E48ps_v6",
+                      "Standard_E48ps_v7",
+                      "Standard_E4_v3",
+                      "Standard_E4pds_v5",
+                      "Standard_E4pds_v6",
+                      "Standard_E4pds_v7",
+                      "Standard_E4ps_v5",
+                      "Standard_E4ps_v6",
+                      "Standard_E4ps_v7",
+                      "Standard_E64_v3",
+                      "Standard_E64pds_v6",
+                      "Standard_E64pds_v7",
+                      "Standard_E64ps_v6",
+                      "Standard_E64ps_v7",
+                      "Standard_E8_v3",
+                      "Standard_E8pds_v5",
+                      "Standard_E8pds_v6",
+                      "Standard_E8pds_v7",
+                      "Standard_E8ps_v5",
+                      "Standard_E8ps_v6",
+                      "Standard_E8ps_v7",
+                      "Standard_E96pds_v6",
+                      "Standard_E96pds_v7",
+                      "Standard_E96ps_v6",
+                      "Standard_E96ps_v7",
+                      "Standard_F1",
+                      "Standard_F16",
+                      "Standard_F2",
+                      "Standard_F4",
+                      "Standard_F8",
+                      "Standard_G1",
+                      "Standard_G2",
+                      "Standard_G3",
+                      "Standard_G4",
+                      "Standard_G5",
+                      "Standard_L128ps_v5",
+                      "Standard_L16ps_v5",
+                      "Standard_L1ps_v5",
+                      "Standard_L2ps_v5",
+                      "Standard_L32ps_v5",
+                      "Standard_L48ps_v5",
+                      "Standard_L4ps_v5",
+                      "Standard_L64ps_v5",
+                      "Standard_L8ps_v5",
+                      "Standard_L96ps_v5",
+                      "Standard_M128pds_v4",
+                      "Standard_M128ps_v4",
+                      "Standard_M16pds_v4",
+                      "Standard_M16ps_v4",
+                      "Standard_M1pds_v4",
+                      "Standard_M1ps_v4",
+                      "Standard_M2pds_v4",
+                      "Standard_M2ps_v4",
+                      "Standard_M32pds_v4",
+                      "Standard_M32ps_v4",
+                      "Standard_M48pds_v4",
+                      "Standard_M48ps_v4",
+                      "Standard_M4pds_v4",
+                      "Standard_M4ps_v4",
+                      "Standard_M64pds_v4",
+                      "Standard_M64ps_v4",
+                      "Standard_M84pds_v4",
+                      "Standard_M84ps_v4",
+                      "Standard_M8pds_v4",
+                      "Standard_M8ps_v4",
+                      "Standard_ND128isr_GB300_v6",
+                      "Standard_NP10s"
+                    ]
+                  },
+                  "osPlatform": "Linux",
+                  "count": "1",
+                  "scope": {
+                    "subscriptionId": "[steps('basics').resourceScope.subscription.subscriptionId]",
+                    "location": "[steps('basics').resourceScope.location.name]"
                   }
                 },
-                "Windows-Subnet": {
-                  "label": "Windows-Subnet",
-                  "defaultValue": {
-                    "name": "Windows-Subnet",
-                    "addressPrefixSize": "/24"
-                  },
+                {
+                  "name": "OsDiskType",
+                  "type": "Microsoft.Common.DropDown",
+                  "label": "OS disk type",
+                  "defaultValue": "Premium SSD",
+                  "toolTip": "Premium SSD needs a size with premium storage support (an \"s\" in the size name, for example Standard_B2s or Standard_D2as_v5).",
                   "constraints": {
-                    "minAddressPrefixSize": "/28"
-                  }
+                    "required": true,
+                    "allowedValues": [
+                      {
+                        "label": "Premium SSD",
+                        "value": "Premium_LRS"
+                      },
+                      {
+                        "label": "Standard SSD",
+                        "value": "StandardSSD_LRS"
+                      },
+                      {
+                        "label": "Standard HDD",
+                        "value": "Standard_LRS"
+                      }
+                    ]
+                  },
+                  "visible": true
+                },
+                {
+                  "name": "EnableAcceleratedNetworking",
+                  "type": "Microsoft.Common.CheckBox",
+                  "label": "Enable accelerated networking",
+                  "defaultValue": false,
+                  "visible": true,
+                  "constraints": {},
+                  "toolTip": "SR-IOV on both OPNsense NICs for lower latency and higher throughput. Needs a size with 4 or more vCPUs that supports it, for example Standard_D4as_v5 or Standard_D4s_v5: 2 vCPU sizes such as Standard_D2as_v5 allow it on only one NIC (the deployment fails), and B-series v1 sizes do not support it."
                 }
-              },
-              "visible": "[and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows)]"
+              ],
+              "visible": true
             },
             {
-              "name": "vnetActiveActivenoWindows",
-              "type": "Microsoft.Network.VirtualNetworkCombo",
-              "label": {
-                "virtualNetwork": "Select an Existing VNet.",
-                "subnets": "Select an existing subnet"
-              },
-              "toolTip": {
-                "virtualNetwork": "Creating a new VNet is not allowed, attempts to do so will fail",
-                "subnets": "Must select an existing subnet"
-              },
-              "defaultValue": {
-                "name": "OPN-VNET",
-                "addressPrefixSize": "/16"
-              },
-              "constraints": {
-                "minAddressPrefixSize": "/24"
-              },
-              "options": {
-                "hideExisting": false
-              },
-              "subnets": {
-                "Untrusted-Subnet": {
-                  "label": "Untrusted-Subnet",
-                  "defaultValue": {
-                    "name": "Untrusted-Subnet",
-                    "addressPrefixSize": "/24"
-                  },
-                  "constraints": {
-                    "minAddressPrefixSize": "/28"
-                  }
+              "name": "availability",
+              "type": "Microsoft.Common.Section",
+              "label": "Availability and cost",
+              "elements": [
+                {
+                  "name": "UseAvailabilityZones",
+                  "type": "Microsoft.Common.CheckBox",
+                  "label": "Availability zones",
+                  "defaultValue": false,
+                  "toolTip": "TwoNics: zone 1. Active-Active and Gateway Load Balancer: Primary in zone 1, Secondary in zone 2, so one zone failure leaves one firewall running. The OPNsense public IP is made zone-redundant. The region and the VM size must support availability zones. Regions with zones: https://learn.microsoft.com/azure/reliability/availability-zones-region-support",
+                  "constraints": {},
+                  "visible": true
                 },
-                "Trusted-Subnet": {
-                  "label": "Trusted-Subnet",
-                  "defaultValue": {
-                    "name": "Trusted-Subnet",
-                    "addressPrefixSize": "/24"
-                  },
-                  "constraints": {
-                    "minAddressPrefixSize": "/28"
-                  }
+                {
+                  "name": "UseSpotInstances",
+                  "type": "Microsoft.Common.CheckBox",
+                  "label": "Azure Spot VMs (labs and tests)",
+                  "defaultValue": false,
+                  "toolTip": "Spot VMs cost much less, but Azure can evict (deallocate) them at any time when it needs the capacity, both HA members included. Spot doesn't support B-series sizes: a B-series size is replaced by Standard_D2as_v5. Only some subscription types offer Spot (EA, pay-as-you-go, sponsored, CSP).",
+                  "constraints": {},
+                  "visible": true
                 }
-              },
-              "visible": "[and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows))]"
+              ],
+              "visible": true
             },
             {
-              "name": "vnetTwoNicsWindows",
-              "type": "Microsoft.Network.VirtualNetworkCombo",
-              "label": {
-                "virtualNetwork": "Select an Existing VNet.",
-                "subnets": "Select an existing subnet"
-              },
-              "toolTip": {
-                "virtualNetwork": "Creating a new VNet is not allowed, attempts to do so will fail",
-                "subnets": "Must select an existing subnet"
-              },
-              "defaultValue": {
-                "name": "OPN-VNET",
-                "addressPrefixSize": "/16"
-              },
-              "constraints": {
-                "minAddressPrefixSize": "/24"
-              },
-              "options": {
-                "hideExisting": false
-              },
-              "subnets": {
-                "Untrusted-Subnet": {
-                  "label": "Untrusted-Subnet",
-                  "defaultValue": {
-                    "name": "Untrusted-Subnet",
-                    "addressPrefixSize": "/24"
-                  },
-                  "constraints": {
-                    "minAddressPrefixSize": "/28"
-                  }
-                },
-                "Trusted-Subnet": {
-                  "label": "Trusted-Subnet",
-                  "defaultValue": {
-                    "name": "Trusted-Subnet",
-                    "addressPrefixSize": "/24"
-                  },
-                  "constraints": {
-                    "minAddressPrefixSize": "/28"
-                  }
-                },
-                "Windows-Subnet": {
-                  "label": "Windows-Subnet",
-                  "defaultValue": {
-                    "name": "Windows-Subnet",
-                    "addressPrefixSize": "/24"
-                  },
-                  "constraints": {
-                    "minAddressPrefixSize": "/28"
+              "name": "SpotInfoSection",
+              "type": "Microsoft.Common.Section",
+              "label": "",
+              "visible": "[steps('firewall').availability.UseSpotInstances]",
+              "elements": [
+                {
+                  "name": "SpotInfo",
+                  "type": "Microsoft.Common.InfoBox",
+                  "visible": true,
+                  "options": {
+                    "icon": "Warning",
+                    "text": "Spot VMs can be evicted at any time and are not for production. With a B-series size selected, Standard_D2as_v5 is used instead. Eviction rates and prices per size and region: Azure portal > Virtual machines > Create > Azure Spot instance > See historical pricing and eviction rates.",
+                    "uri": "https://learn.microsoft.com/azure/virtual-machines/spot-vms"
                   }
                 }
-              },
-              "visible": "[and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows)]"
+              ]
             },
             {
-              "name": "vnetTwoNicsnoWindows",
-              "type": "Microsoft.Network.VirtualNetworkCombo",
-              "label": {
-                "virtualNetwork": "Select an Existing VNet.",
-                "subnets": "Select an existing subnet"
-              },
-              "toolTip": {
-                "virtualNetwork": "Creating a new VNet is not allowed, attempts to do so will fail",
-                "subnets": "Must select an existing subnet"
-              },
-              "defaultValue": {
-                "name": "OPN-VNET",
-                "addressPrefixSize": "/16"
-              },
-              "constraints": {
-                "minAddressPrefixSize": "/24"
-              },
-              "options": {
-                "hideExisting": false
-              },
-              "subnets": {
-                "Untrusted-Subnet": {
-                  "label": "Untrusted-Subnet",
-                  "defaultValue": {
-                    "name": "Untrusted-Subnet",
-                    "addressPrefixSize": "/24"
-                  },
-                  "constraints": {
-                    "minAddressPrefixSize": "/28"
-                  }
+              "name": "opnsense",
+              "type": "Microsoft.Common.Section",
+              "label": "OPNsense",
+              "elements": [
+                {
+                  "name": "OpnVersion",
+                  "type": "Microsoft.Common.TextBox",
+                  "label": "OPNsense version",
+                  "toolTip": "OPNsense series to install: 26.7 or later (an OPNsense series installs only on the FreeBSD major version it is built on, and the image is FreeBSD 15.1).",
+                  "defaultValue": "26.7"
                 },
-                "Trusted-Subnet": {
-                  "label": "Trusted-Subnet",
-                  "defaultValue": {
-                    "name": "Trusted-Subnet",
-                    "addressPrefixSize": "/24"
+                {
+                  "name": "OpnSensePassword",
+                  "type": "Microsoft.Common.PasswordBox",
+                  "label": {
+                    "password": "Root password",
+                    "confirmPassword": "Confirm root password"
                   },
+                  "toolTip": "Password of the OPNsense root account (WebGUI and SSH), 8 to 72 characters. Leave empty to keep the default opnsense and change it after the first sign-in. HA pairs also use it for configuration sync; the Gateway LB test VM uses it too when it meets the Azure Linux password rules.",
                   "constraints": {
-                    "minAddressPrefixSize": "/28"
-                  }
+                    "required": false,
+                    "regex": "^.{8,72}$",
+                    "validationMessage": "Password must be between 8 and 72 characters (bcrypt limit)."
+                  },
+                  "options": {
+                    "hideConfirmation": false
+                  },
+                  "visible": true
                 }
-              },
-              "visible": "[and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),not(steps('VirtualMachineConfig').DeployWindows))]"
+              ],
+              "visible": true
             },
             {
-              "name": "vnetGatewayLoadBalancer",
-              "type": "Microsoft.Network.VirtualNetworkCombo",
-              "label": {
-                "virtualNetwork": "Select an Existing VNet.",
-                "subnets": "Select an existing subnet"
-              },
-              "toolTip": {
-                "virtualNetwork": "Creating a new VNet is not allowed, attempts to do so will fail",
-                "subnets": "Must select an existing subnet"
-              },
-              "defaultValue": {
-                "name": "OPN-VNET",
-                "addressPrefixSize": "/16"
-              },
-              "constraints": {
-                "minAddressPrefixSize": "/24"
-              },
-              "options": {
-                "hideExisting": false
-              },
-              "subnets": {
-                "Untrusted-Subnet": {
-                  "label": "Untrusted-Subnet",
-                  "defaultValue": {
-                    "name": "Untrusted-Subnet",
-                    "addressPrefixSize": "/24"
-                  },
-                  "constraints": {
-                    "minAddressPrefixSize": "/28"
-                  }
-                },
-                "Trusted-Subnet": {
-                  "label": "Trusted-Subnet",
-                  "defaultValue": {
-                    "name": "Trusted-Subnet",
-                    "addressPrefixSize": "/24"
-                  },
-                  "constraints": {
-                    "minAddressPrefixSize": "/28"
+              "name": "pwInfoSection",
+              "type": "Microsoft.Common.Section",
+              "label": "",
+              "visible": "[empty(steps('firewall').opnsense.OpnSensePassword)]",
+              "elements": [
+                {
+                  "name": "pwInfo",
+                  "type": "Microsoft.Common.InfoBox",
+                  "visible": true,
+                  "options": {
+                    "icon": "Warning",
+                    "text": "Without a password the firewall starts with root / opnsense, which anyone who can reach the WebGUI can try: set one here, or restrict access in the Networking step."
                   }
                 }
-              },
-              "visible": "[equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer')]"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "addons",
+          "label": "Add-ons",
+          "elements": [
+            {
+              "name": "addonsIntro",
+              "type": "Microsoft.Common.TextBlock",
+              "visible": true,
+              "options": {
+                "text": "Optional resources deployed with the firewall."
+              }
+            },
+            {
+              "name": "glbTestApp",
+              "type": "Microsoft.Common.Section",
+              "label": "Gateway Load Balancer test application",
+              "elements": [
+                {
+                  "name": "glbAppText",
+                  "type": "Microsoft.Common.TextBlock",
+                  "visible": true,
+                  "options": {
+                    "text": "An Ubuntu web server behind its own public load balancer, chained to the Gateway Load Balancer, so you can see traffic go through the firewalls right after deployment. The firewalls get pass rules for TCP 80 only when it is deployed.",
+                    "link": {
+                      "label": "How to use it and sign in",
+                      "uri": "https://github.com/dmauser/opnazure#glb-test-app"
+                    }
+                  }
+                },
+                {
+                  "name": "DeployGLBTestApp",
+                  "type": "Microsoft.Common.CheckBox",
+                  "label": "Deploy the test application",
+                  "defaultValue": true,
+                  "toolTip": "Deploys an Ubuntu web server (Standard_B1s) behind its own Standard public load balancer, in its own VNet (address space below, default 10.100.0.0/16), with the load balancer frontend chained to the Gateway Load Balancer. The firewalls get two pass rules so HTTP (TCP 80) reaches it: open the glbTestAppUrl output. Its VM signs in as azureuser with the OPNsense password (when that meets the Azure Linux password rules), through Serial Console: it has no public IP. Uncheck to deploy only the firewall pair, with no rules (default deny), and chain your own application.",
+                  "constraints": {},
+                  "visible": true
+                },
+                {
+                  "name": "GLBTestAppVnetAddress",
+                  "type": "Microsoft.Common.TextBox",
+                  "label": "Test application VNet address space",
+                  "defaultValue": "10.100.0.0/16",
+                  "toolTip": "CIDR of the test application VNet (/8 to /29). The app subnet is its first /24, or the whole VNet when it is a /24 or smaller. The VNet is not peered with the firewall VNet, so it may overlap it.",
+                  "constraints": {
+                    "required": true,
+                    "regex": "^((25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1?\\d?\\d)/([89]|1\\d|2\\d)$",
+                    "validationMessage": "Enter an IPv4 CIDR from /8 to /29, for example 10.100.0.0/16."
+                  },
+                  "visible": "[steps('addons').glbTestApp.DeployGLBTestApp]"
+                }
+              ],
+              "visible": "[equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer')]"
+            },
+            {
+              "name": "windows",
+              "type": "Microsoft.Common.Section",
+              "label": "Windows management VM",
+              "elements": [
+                {
+                  "name": "DeployWindows",
+                  "type": "Microsoft.Common.CheckBox",
+                  "label": "Windows 11 management VM",
+                  "constraints": {},
+                  "visible": true,
+                  "toolTip": "Windows 11 VM (Standard_B4ms) in its own subnet, with a route table sending all traffic through the firewall. RDP is allowed only from the management source IP set in the Networking step."
+                },
+                {
+                  "name": "WinUsername",
+                  "type": "Microsoft.Compute.UserNameTextBox",
+                  "label": "Username",
+                  "toolTip": "Admin username for the machine",
+                  "osPlatform": "Windows",
+                  "constraints": {
+                    "required": true
+                  },
+                  "visible": "[steps('addons').windows.DeployWindows]"
+                },
+                {
+                  "name": "WinPassword",
+                  "type": "Microsoft.Common.PasswordBox",
+                  "label": {
+                    "password": "Password",
+                    "confirmPassword": "Confirm password"
+                  },
+                  "toolTip": "Admin password for the virtual machine",
+                  "constraints": {
+                    "required": true,
+                    "regex": "^(?=.*[A-Z])(?=.*[.!@#$%^&*()-_=+])(?=.*[0-9])(?=.*[a-z]).{12,40}$",
+                    "validationMessage": "Password must be at least 12 characters long, and contain upper case, lower case, number and symbol"
+                  },
+                  "options": {
+                    "hideConfirmation": false
+                  },
+                  "visible": "[steps('addons').windows.DeployWindows]"
+                }
+              ],
+              "visible": "[not(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'))]"
+            },
+            {
+              "name": "noWindowsGlb",
+              "type": "Microsoft.Common.InfoBox",
+              "visible": "[equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer')]",
+              "options": {
+                "icon": "Info",
+                "text": "The Windows management VM is not available with the Gateway Load Balancer: a Gateway LB is not a route next hop."
+              }
+            }
+          ]
+        },
+        {
+          "name": "networking",
+          "label": "Networking",
+          "elements": [
+            {
+              "name": "vnet",
+              "type": "Microsoft.Common.Section",
+              "label": "Virtual network",
+              "elements": [
+                {
+                  "name": "vnetActiveActiveWindows",
+                  "type": "Microsoft.Network.VirtualNetworkCombo",
+                  "label": {
+                    "virtualNetwork": "Virtual network",
+                    "subnets": "Subnets"
+                  },
+                  "toolTip": {
+                    "virtualNetwork": "Create a new virtual network or pick an existing one in the same region.",
+                    "subnets": "Untrusted = WAN side (public), Trusted = LAN side. In an existing VNet, the subnets must already exist."
+                  },
+                  "defaultValue": {
+                    "name": "OPN-VNET",
+                    "addressPrefixSize": "/16"
+                  },
+                  "constraints": {
+                    "minAddressPrefixSize": "/24"
+                  },
+                  "options": {
+                    "hideExisting": false
+                  },
+                  "subnets": {
+                    "Untrusted-Subnet": {
+                      "label": "Untrusted-Subnet",
+                      "defaultValue": {
+                        "name": "Untrusted-Subnet",
+                        "addressPrefixSize": "/24"
+                      },
+                      "constraints": {
+                        "minAddressPrefixSize": "/28"
+                      }
+                    },
+                    "Trusted-Subnet": {
+                      "label": "Trusted-Subnet",
+                      "defaultValue": {
+                        "name": "Trusted-Subnet",
+                        "addressPrefixSize": "/24"
+                      },
+                      "constraints": {
+                        "minAddressPrefixSize": "/28"
+                      }
+                    },
+                    "Windows-Subnet": {
+                      "label": "Windows-Subnet",
+                      "defaultValue": {
+                        "name": "Windows-Subnet",
+                        "addressPrefixSize": "/24"
+                      },
+                      "constraints": {
+                        "minAddressPrefixSize": "/28"
+                      }
+                    }
+                  },
+                  "visible": "[and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('addons').windows.DeployWindows)]"
+                },
+                {
+                  "name": "vnetActiveActivenoWindows",
+                  "type": "Microsoft.Network.VirtualNetworkCombo",
+                  "label": {
+                    "virtualNetwork": "Virtual network",
+                    "subnets": "Subnets"
+                  },
+                  "toolTip": {
+                    "virtualNetwork": "Create a new virtual network or pick an existing one in the same region.",
+                    "subnets": "Untrusted = WAN side (public), Trusted = LAN side. In an existing VNet, the subnets must already exist."
+                  },
+                  "defaultValue": {
+                    "name": "OPN-VNET",
+                    "addressPrefixSize": "/16"
+                  },
+                  "constraints": {
+                    "minAddressPrefixSize": "/24"
+                  },
+                  "options": {
+                    "hideExisting": false
+                  },
+                  "subnets": {
+                    "Untrusted-Subnet": {
+                      "label": "Untrusted-Subnet",
+                      "defaultValue": {
+                        "name": "Untrusted-Subnet",
+                        "addressPrefixSize": "/24"
+                      },
+                      "constraints": {
+                        "minAddressPrefixSize": "/28"
+                      }
+                    },
+                    "Trusted-Subnet": {
+                      "label": "Trusted-Subnet",
+                      "defaultValue": {
+                        "name": "Trusted-Subnet",
+                        "addressPrefixSize": "/24"
+                      },
+                      "constraints": {
+                        "minAddressPrefixSize": "/28"
+                      }
+                    }
+                  },
+                  "visible": "[and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),not(steps('addons').windows.DeployWindows))]"
+                },
+                {
+                  "name": "vnetTwoNicsWindows",
+                  "type": "Microsoft.Network.VirtualNetworkCombo",
+                  "label": {
+                    "virtualNetwork": "Virtual network",
+                    "subnets": "Subnets"
+                  },
+                  "toolTip": {
+                    "virtualNetwork": "Create a new virtual network or pick an existing one in the same region.",
+                    "subnets": "Untrusted = WAN side (public), Trusted = LAN side. In an existing VNet, the subnets must already exist."
+                  },
+                  "defaultValue": {
+                    "name": "OPN-VNET",
+                    "addressPrefixSize": "/16"
+                  },
+                  "constraints": {
+                    "minAddressPrefixSize": "/24"
+                  },
+                  "options": {
+                    "hideExisting": false
+                  },
+                  "subnets": {
+                    "Untrusted-Subnet": {
+                      "label": "Untrusted-Subnet",
+                      "defaultValue": {
+                        "name": "Untrusted-Subnet",
+                        "addressPrefixSize": "/24"
+                      },
+                      "constraints": {
+                        "minAddressPrefixSize": "/28"
+                      }
+                    },
+                    "Trusted-Subnet": {
+                      "label": "Trusted-Subnet",
+                      "defaultValue": {
+                        "name": "Trusted-Subnet",
+                        "addressPrefixSize": "/24"
+                      },
+                      "constraints": {
+                        "minAddressPrefixSize": "/28"
+                      }
+                    },
+                    "Windows-Subnet": {
+                      "label": "Windows-Subnet",
+                      "defaultValue": {
+                        "name": "Windows-Subnet",
+                        "addressPrefixSize": "/24"
+                      },
+                      "constraints": {
+                        "minAddressPrefixSize": "/28"
+                      }
+                    }
+                  },
+                  "visible": "[and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('addons').windows.DeployWindows)]"
+                },
+                {
+                  "name": "vnetTwoNicsnoWindows",
+                  "type": "Microsoft.Network.VirtualNetworkCombo",
+                  "label": {
+                    "virtualNetwork": "Virtual network",
+                    "subnets": "Subnets"
+                  },
+                  "toolTip": {
+                    "virtualNetwork": "Create a new virtual network or pick an existing one in the same region.",
+                    "subnets": "Untrusted = WAN side (public), Trusted = LAN side. In an existing VNet, the subnets must already exist."
+                  },
+                  "defaultValue": {
+                    "name": "OPN-VNET",
+                    "addressPrefixSize": "/16"
+                  },
+                  "constraints": {
+                    "minAddressPrefixSize": "/24"
+                  },
+                  "options": {
+                    "hideExisting": false
+                  },
+                  "subnets": {
+                    "Untrusted-Subnet": {
+                      "label": "Untrusted-Subnet",
+                      "defaultValue": {
+                        "name": "Untrusted-Subnet",
+                        "addressPrefixSize": "/24"
+                      },
+                      "constraints": {
+                        "minAddressPrefixSize": "/28"
+                      }
+                    },
+                    "Trusted-Subnet": {
+                      "label": "Trusted-Subnet",
+                      "defaultValue": {
+                        "name": "Trusted-Subnet",
+                        "addressPrefixSize": "/24"
+                      },
+                      "constraints": {
+                        "minAddressPrefixSize": "/28"
+                      }
+                    }
+                  },
+                  "visible": "[and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),not(steps('addons').windows.DeployWindows))]"
+                },
+                {
+                  "name": "vnetGatewayLoadBalancer",
+                  "type": "Microsoft.Network.VirtualNetworkCombo",
+                  "label": {
+                    "virtualNetwork": "Virtual network",
+                    "subnets": "Subnets"
+                  },
+                  "toolTip": {
+                    "virtualNetwork": "Create a new virtual network or pick an existing one in the same region.",
+                    "subnets": "Untrusted = WAN side (public), Trusted = LAN side. In an existing VNet, the subnets must already exist."
+                  },
+                  "defaultValue": {
+                    "name": "OPN-VNET",
+                    "addressPrefixSize": "/16"
+                  },
+                  "constraints": {
+                    "minAddressPrefixSize": "/24"
+                  },
+                  "options": {
+                    "hideExisting": false
+                  },
+                  "subnets": {
+                    "Untrusted-Subnet": {
+                      "label": "Untrusted-Subnet",
+                      "defaultValue": {
+                        "name": "Untrusted-Subnet",
+                        "addressPrefixSize": "/24"
+                      },
+                      "constraints": {
+                        "minAddressPrefixSize": "/28"
+                      }
+                    },
+                    "Trusted-Subnet": {
+                      "label": "Trusted-Subnet",
+                      "defaultValue": {
+                        "name": "Trusted-Subnet",
+                        "addressPrefixSize": "/24"
+                      },
+                      "constraints": {
+                        "minAddressPrefixSize": "/28"
+                      }
+                    }
+                  },
+                  "visible": "[equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer')]"
+                }
+              ],
+              "visible": true
+            },
+            {
+              "name": "publicAccess",
+              "type": "Microsoft.Common.Section",
+              "label": "Public access",
+              "elements": [
+                {
+                  "name": "publicIpTwoNics",
+                  "type": "Microsoft.Network.PublicIpAddressCombo",
+                  "label": {
+                    "publicIpAddress": "Public IP address",
+                    "domainNameLabel": "DNS name"
+                  },
+                  "toolTip": {
+                    "publicIpAddress": "Create a new Standard public IP, or pick an existing Standard static public IP that is not in use. None: the firewall has no public IP after deployment (next section: a temporary IP for the setup, or your own outbound access).",
+                    "domainNameLabel": ""
+                  },
+                  "defaultValue": {
+                    "publicIpAddressName": "[concat(steps('firewall').vm.vmName, '-PublicIP')]"
+                  },
+                  "constraints": {
+                    "required": {
+                      "domainNameLabel": false
+                    }
+                  },
+                  "options": {
+                    "hideNone": false,
+                    "hideDomainNameLabel": true,
+                    "hideExisting": false
+                  },
+                  "visible": "[equals(steps('basics').scenario.scenarioOption,'TwoNics')]"
+                },
+                {
+                  "name": "publicIpHA",
+                  "type": "Microsoft.Network.PublicIpAddressCombo",
+                  "label": {
+                    "publicIpAddress": "Public IP address",
+                    "domainNameLabel": "DNS name"
+                  },
+                  "toolTip": {
+                    "publicIpAddress": "Create a new Standard public IP, or pick an existing Standard static public IP that is not in use.",
+                    "domainNameLabel": ""
+                  },
+                  "defaultValue": {
+                    "publicIpAddressName": "[concat(steps('firewall').vm.vmName, '-PublicIP')]"
+                  },
+                  "constraints": {
+                    "required": {
+                      "domainNameLabel": false
+                    }
+                  },
+                  "options": {
+                    "hideNone": true,
+                    "hideDomainNameLabel": true,
+                    "hideExisting": false
+                  },
+                  "visible": "[not(equals(steps('basics').scenario.scenarioOption,'TwoNics'))]"
+                },
+                {
+                  "name": "ManagementSourceIP",
+                  "type": "Microsoft.Common.TextBox",
+                  "label": "Management source IP",
+                  "defaultValue": "*",
+                  "toolTip": "Public IP or CIDR allowed to reach the OPNsense WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the Windows VM. Example: 203.0.113.10/32. '*' allows any source (not recommended). To find your public IP, search the web for \"what is my IP\" from the machine you will manage the firewall from, and enter it with /32.",
+                  "constraints": {
+                    "required": true,
+                    "regex": "^(\\*|(\\d{1,3}\\.){3}\\d{1,3}(/\\d{1,2})?)$",
+                    "validationMessage": "Enter an IPv4 address, an IPv4 CIDR (for example 203.0.113.10/32) or *."
+                  },
+                  "visible": true
+                }
+              ],
+              "visible": true
+            },
+            {
+              "name": "setupAccess",
+              "type": "Microsoft.Common.Section",
+              "label": "Internet access during setup",
+              "visible": "[and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),equals(steps('networking').publicAccess.publicIpTwoNics.newOrExistingOrNone,'none'))]",
+              "elements": [
+                {
+                  "name": "setupOutbound",
+                  "type": "Microsoft.Common.OptionsGroup",
+                  "label": "Outbound access for the setup",
+                  "defaultValue": "Temporary public IP, removed after setup (recommended)",
+                  "toolTip": "The setup downloads OPNsense and its packages from the internet, so the firewall needs outbound access while it is installed.",
+                  "constraints": {
+                    "required": true,
+                    "allowedValues": [
+                      {
+                        "label": "Temporary public IP, removed after setup (recommended)",
+                        "value": "setupOnly"
+                      },
+                      {
+                        "label": "I provide outbound access",
+                        "value": "none"
+                      }
+                    ]
+                  },
+                  "visible": true
+                },
+                {
+                  "name": "jumpboxInfo",
+                  "type": "Microsoft.Common.InfoBox",
+                  "visible": true,
+                  "options": {
+                    "icon": "Warning",
+                    "text": "Jump box required: without a public IP the OPNsense WebGUI (and SSH) can only be reached from inside the VNet, so you need a VM in this VNet or a peered one (a jump box, reached through Azure Bastion, a VPN or its own public IP) to manage the firewall. The Windows management VM add-on can be that jump box. After the deployment, its Outputs (opnSenseWebGuiAccess) give the WebGUI address to open from the jump box.",
+                    "uri": "https://learn.microsoft.com/azure/bastion/bastion-overview"
+                  }
+                },
+                {
+                  "name": "setupInfo",
+                  "type": "Microsoft.Common.InfoBox",
+                  "visible": true,
+                  "options": {
+                    "icon": "[if(equals(steps('networking').setupAccess.setupOutbound,'setupOnly'),'Info','Warning')]",
+                    "text": "[if(equals(steps('networking').setupAccess.setupOutbound,'setupOnly'),concat('A public IP (',steps('firewall').vm.vmName,'-SetupPublicIP) is attached to the untrusted NIC for the setup, then detached when the setup is done. The firewall ends up with no public IP. The detached IP stays in the resource group, and is billed, until you delete it: the deployment output setupPublicIPDeleteCommand has the command.'),'No public IP is created. The untrusted subnet must already reach the internet, through a NAT gateway or a route to a firewall that allows it, or the setup cannot download OPNsense and the deployment fails.')]",
+                    "uri": "https://github.com/dmauser/opnazure#sizing-zones-and-spot"
+                  }
+                }
+              ]
+            },
+            {
+              "name": "mgmtInfoSection",
+              "type": "Microsoft.Common.Section",
+              "label": "",
+              "visible": "[equals(steps('networking').publicAccess.ManagementSourceIP,'*')]",
+              "elements": [
+                {
+                  "name": "mgmtInfo",
+                  "type": "Microsoft.Common.InfoBox",
+                  "visible": true,
+                  "options": {
+                    "icon": "Warning",
+                    "text": "With * the WebGUI and SSH are open to the whole internet. Enter your public IP (for example 203.0.113.10/32) to allow only it."
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "advanced",
+          "label": "Advanced",
+          "elements": [
+            {
+              "name": "advInfo",
+              "type": "Microsoft.Common.InfoBox",
+              "visible": true,
+              "options": {
+                "icon": "Warning",
+                "text": "Defaults are tested every week. Change these only to test a branch, a fork or another agent version."
+              }
+            },
+            {
+              "name": "scripts",
+              "type": "Microsoft.Common.Section",
+              "label": "Setup script",
+              "elements": [
+                {
+                  "name": "OpnScriptURI",
+                  "type": "Microsoft.Common.TextBox",
+                  "label": "Script URL",
+                  "toolTip": "Base URL the VM downloads the setup script and configuration files from. Must end with /. Point it at another branch or fork to test changes.",
+                  "defaultValue": "https://raw.githubusercontent.com/dmauser/opnazure/master/scripts/"
+                },
+                {
+                  "name": "ShellScriptName",
+                  "type": "Microsoft.Common.TextBox",
+                  "label": "Setup script name",
+                  "toolTip": "Script under the URL above that converts the VM to OPNsense.",
+                  "defaultValue": "configureopnsense.sh"
+                },
+                {
+                  "name": "WALinuxVersion",
+                  "type": "Microsoft.Common.TextBox",
+                  "label": "Azure Linux Agent version",
+                  "toolTip": "Azure WALinux agent Releases. Only version number, dont add v at the begining. Latest: 2.15.0.1 Reference: https://github.com/Azure/WALinuxAgent/releases",
+                  "defaultValue": "2.15.0.1"
+                }
+              ],
+              "visible": true
+            }
+          ]
+        },
+        {
+          "name": "tagsStep",
+          "label": "Tags",
+          "elements": [
+            {
+              "name": "tags",
+              "type": "Microsoft.Common.TagsByResource",
+              "resources": [
+                "Microsoft.Compute/virtualMachines",
+                "Microsoft.Network/networkInterfaces",
+                "Microsoft.Network/publicIPAddresses",
+                "Microsoft.Network/loadBalancers",
+                "Microsoft.Network/networkSecurityGroups",
+                "Microsoft.Network/virtualNetworks",
+                "Microsoft.Network/routeTables"
+              ]
             }
           ]
         }
@@ -483,36 +1117,44 @@
     },
     "outputs": {
       "parameters": {
-        "location": "[steps('OPNSenseScenario').resourceScope.location.name]",
-        "scenarioOption": "[steps('OPNSenseScenario').scenarioOption]",
-        "virtualMachineSize": "[steps('VirtualMachineConfig').vmSize]",
-        "virtualMachineName": "[steps('VirtualMachineConfig').vmName]",
-        "existingvirtualNetwork": "[if(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualNetworkConfig').vnetGatewayLoadBalancer.newOrExisting,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.newOrExisting,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.newOrExisting,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.newOrExisting,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.newOrExisting))))]",
-        "VNETAddress": "[if(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualNetworkConfig').vnetGatewayLoadBalancer.addressPrefixes,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.addressPrefixes,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.addressPrefixes,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.addressPrefixes,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.addressPrefixes))))]",
-        "UntrustedSubnetCIDR": "[if(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualNetworkConfig').vnetGatewayLoadBalancer.subnets.Untrusted-Subnet.addressPrefix,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.subnets.Untrusted-Subnet.addressPrefix,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.subnets.Untrusted-Subnet.addressPrefix,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.subnets.Untrusted-Subnet.addressPrefix,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.subnets.Untrusted-Subnet.addressPrefix))))]",
-        "TrustedSubnetCIDR": "[if(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualNetworkConfig').vnetGatewayLoadBalancer.subnets.Trusted-Subnet.addressPrefix,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.subnets.Trusted-Subnet.addressPrefix,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.subnets.Trusted-Subnet.addressPrefix,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.subnets.Trusted-Subnet.addressPrefix,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.subnets.Trusted-Subnet.addressPrefix))))]",
-        "existingUntrustedSubnetName": "[if(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualNetworkConfig').vnetGatewayLoadBalancer.subnets.Untrusted-Subnet.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.subnets.Untrusted-Subnet.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.subnets.Untrusted-Subnet.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.subnets.Untrusted-Subnet.name,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.subnets.Untrusted-Subnet.name))))]",
-        "existingTrustedSubnetName": "[if(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualNetworkConfig').vnetGatewayLoadBalancer.subnets.Trusted-Subnet.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.subnets.Trusted-Subnet.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.subnets.Trusted-Subnet.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.subnets.Trusted-Subnet.name,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.subnets.Trusted-Subnet.name))))]",
-        "OpnScriptURI": "[steps('VirtualMachineConfig').OpnScriptURI]",
-        "ShellScriptName": "[steps('VirtualMachineConfig').ShellScriptName]",
-        "OpnVersion": "[steps('VirtualMachineConfig').OpnVersion]",
-        "WALinuxVersion": "[steps('VirtualMachineConfig').WALinuxVersion]",
-        "AcceptFreeBSDTerms": "[steps('OPNSenseScenario').AcceptFreeBSDTerms]",
-        "OpnSensePassword": "[if(empty(steps('VirtualMachineConfig').OpnSensePassword),'opnsense',steps('VirtualMachineConfig').OpnSensePassword)]",
-        "ManagementSourceIP": "[steps('VirtualMachineConfig').ManagementSourceIP]",
-        "DeployWindows": "[and(steps('VirtualMachineConfig').DeployWindows,not(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer')))]",
-        "DeployGLBTestApp": "[and(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualMachineConfig').DeployGLBTestApp)]",
-        "GLBTestAppVnetAddress": "[if(and(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualMachineConfig').DeployGLBTestApp),steps('VirtualMachineConfig').GLBTestAppVnetAddress,'10.100.0.0/16')]",
-        "WinUsername": "[steps('VirtualMachineConfig').WinUsername]",
-        "WinPassword": "[steps('VirtualMachineConfig').WinPassword]",
-        "existingWindowsSubnet": "[if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.subnets.Windows-Subnet.name,steps('VirtualNetworkConfig').vnetTwoNicsWindows.subnets.Windows-Subnet.name)]",
-        "DeployWindowsSubnet": "[if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.subnets.Windows-Subnet.addressPrefix,steps('VirtualNetworkConfig').vnetTwoNicsWindows.subnets.Windows-Subnet.addressPrefix)]",
-        "Location": "[steps('OPNSenseScenario').resourceScope.location.name]",
-        "virtualNetworkName": "[if(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualNetworkConfig').vnetGatewayLoadBalancer.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),not(steps('VirtualMachineConfig').DeployWindows)),steps('VirtualNetworkConfig').vnetActiveActivenoWindows.name,if(and(equals(steps('OPNSenseScenario').scenarioOption,'TwoNics'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetTwoNicsWindows.name,steps('VirtualNetworkConfig').vnetTwoNicsnoWindows.name))))]"
+        "location": "[steps('basics').resourceScope.location.name]",
+        "scenarioOption": "[steps('basics').scenario.scenarioOption]",
+        "virtualMachineSize": "[steps('firewall').vm.vmSize]",
+        "virtualMachineName": "[steps('firewall').vm.vmName]",
+        "existingvirtualNetwork": "[if(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('networking').vnet.vnetGatewayLoadBalancer.newOrExisting,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetActiveActiveWindows.newOrExisting,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),not(steps('addons').windows.DeployWindows)),steps('networking').vnet.vnetActiveActivenoWindows.newOrExisting,if(and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetTwoNicsWindows.newOrExisting,steps('networking').vnet.vnetTwoNicsnoWindows.newOrExisting))))]",
+        "VNETAddress": "[if(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('networking').vnet.vnetGatewayLoadBalancer.addressPrefixes,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetActiveActiveWindows.addressPrefixes,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),not(steps('addons').windows.DeployWindows)),steps('networking').vnet.vnetActiveActivenoWindows.addressPrefixes,if(and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetTwoNicsWindows.addressPrefixes,steps('networking').vnet.vnetTwoNicsnoWindows.addressPrefixes))))]",
+        "UntrustedSubnetCIDR": "[if(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('networking').vnet.vnetGatewayLoadBalancer.subnets.Untrusted-Subnet.addressPrefix,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetActiveActiveWindows.subnets.Untrusted-Subnet.addressPrefix,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),not(steps('addons').windows.DeployWindows)),steps('networking').vnet.vnetActiveActivenoWindows.subnets.Untrusted-Subnet.addressPrefix,if(and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetTwoNicsWindows.subnets.Untrusted-Subnet.addressPrefix,steps('networking').vnet.vnetTwoNicsnoWindows.subnets.Untrusted-Subnet.addressPrefix))))]",
+        "TrustedSubnetCIDR": "[if(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('networking').vnet.vnetGatewayLoadBalancer.subnets.Trusted-Subnet.addressPrefix,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetActiveActiveWindows.subnets.Trusted-Subnet.addressPrefix,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),not(steps('addons').windows.DeployWindows)),steps('networking').vnet.vnetActiveActivenoWindows.subnets.Trusted-Subnet.addressPrefix,if(and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetTwoNicsWindows.subnets.Trusted-Subnet.addressPrefix,steps('networking').vnet.vnetTwoNicsnoWindows.subnets.Trusted-Subnet.addressPrefix))))]",
+        "existingUntrustedSubnetName": "[if(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('networking').vnet.vnetGatewayLoadBalancer.subnets.Untrusted-Subnet.name,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetActiveActiveWindows.subnets.Untrusted-Subnet.name,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),not(steps('addons').windows.DeployWindows)),steps('networking').vnet.vnetActiveActivenoWindows.subnets.Untrusted-Subnet.name,if(and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetTwoNicsWindows.subnets.Untrusted-Subnet.name,steps('networking').vnet.vnetTwoNicsnoWindows.subnets.Untrusted-Subnet.name))))]",
+        "existingTrustedSubnetName": "[if(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('networking').vnet.vnetGatewayLoadBalancer.subnets.Trusted-Subnet.name,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetActiveActiveWindows.subnets.Trusted-Subnet.name,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),not(steps('addons').windows.DeployWindows)),steps('networking').vnet.vnetActiveActivenoWindows.subnets.Trusted-Subnet.name,if(and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetTwoNicsWindows.subnets.Trusted-Subnet.name,steps('networking').vnet.vnetTwoNicsnoWindows.subnets.Trusted-Subnet.name))))]",
+        "OpnScriptURI": "[steps('advanced').scripts.OpnScriptURI]",
+        "ShellScriptName": "[steps('advanced').scripts.ShellScriptName]",
+        "OpnVersion": "[steps('firewall').opnsense.OpnVersion]",
+        "WALinuxVersion": "[steps('advanced').scripts.WALinuxVersion]",
+        "AcceptFreeBSDTerms": "[steps('basics').marketplace.AcceptFreeBSDTerms]",
+        "OpnSensePassword": "[if(empty(steps('firewall').opnsense.OpnSensePassword),'opnsense',steps('firewall').opnsense.OpnSensePassword)]",
+        "ManagementSourceIP": "[steps('networking').publicAccess.ManagementSourceIP]",
+        "DeployWindows": "[and(steps('addons').windows.DeployWindows,not(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer')))]",
+        "UseAvailabilityZones": "[steps('firewall').availability.UseAvailabilityZones]",
+        "UseSpotInstances": "[steps('firewall').availability.UseSpotInstances]",
+        "DeployGLBTestApp": "[and(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('addons').glbTestApp.DeployGLBTestApp)]",
+        "GLBTestAppVnetAddress": "[if(and(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('addons').glbTestApp.DeployGLBTestApp),steps('addons').glbTestApp.GLBTestAppVnetAddress,'10.100.0.0/16')]",
+        "WinUsername": "[steps('addons').windows.WinUsername]",
+        "WinPassword": "[steps('addons').windows.WinPassword]",
+        "existingWindowsSubnet": "[if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetActiveActiveWindows.subnets.Windows-Subnet.name,steps('networking').vnet.vnetTwoNicsWindows.subnets.Windows-Subnet.name)]",
+        "DeployWindowsSubnet": "[if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetActiveActiveWindows.subnets.Windows-Subnet.addressPrefix,steps('networking').vnet.vnetTwoNicsWindows.subnets.Windows-Subnet.addressPrefix)]",
+        "Location": "[steps('basics').resourceScope.location.name]",
+        "virtualNetworkName": "[if(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('networking').vnet.vnetGatewayLoadBalancer.name,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetActiveActiveWindows.name,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),not(steps('addons').windows.DeployWindows)),steps('networking').vnet.vnetActiveActivenoWindows.name,if(and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetTwoNicsWindows.name,steps('networking').vnet.vnetTwoNicsnoWindows.name))))]",
+        "OsDiskType": "[steps('firewall').vm.OsDiskType]",
+        "EnableAcceleratedNetworking": "[steps('firewall').vm.EnableAcceleratedNetworking]",
+        "PublicIPOption": "[if(and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),equals(steps('networking').publicAccess.publicIpTwoNics.newOrExistingOrNone,'none')),steps('networking').setupAccess.setupOutbound,if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).newOrExistingOrNone)]",
+        "PublicIPName": "[if(equals(if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).newOrExistingOrNone,'new'),if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).name,'')]",
+        "existingPublicIPId": "[if(equals(if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).newOrExistingOrNone,'existing'),concat('/subscriptions/',steps('basics').resourceScope.subscription.subscriptionId,'/resourceGroups/',if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).resourceGroup,'/providers/Microsoft.Network/publicIPAddresses/',if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).name),'')]",
+        "TagsByResource": "[steps('tagsStep').tags]"
       },
       "kind": "ResourceGroup",
-      "location": "[steps('OPNSenseScenario').resourceScope.location.name]",
-      "resourceGroupId": "[steps('OPNSenseScenario').resourceScope.resourceGroup.id]"
+      "location": "[steps('basics').resourceScope.location.name]",
+      "resourceGroupId": "[steps('basics').resourceScope.resourceGroup.id]"
     }
   }
 }

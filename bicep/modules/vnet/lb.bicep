@@ -13,9 +13,13 @@ param Location string = resourceGroup().location
 ])
 param skuName string = 'Standard'
 
+@sys.description('Tags for the resource.')
+param tags object = {}
+
 resource lb 'Microsoft.Network/loadBalancers@2023-05-01' = {
   name: lbName
   location: Location
+  tags: tags
   sku: {
     name: skuName
     tier: 'Regional'
