@@ -51,7 +51,7 @@
                   "type": "Microsoft.Common.DropDown",
                   "label": "Scenario",
                   "placeholder": "",
-                  "defaultValue": "TwoNics",
+                  "defaultValue": "Two NICs: single firewall",
                   "toolTip": "Topology to deploy. All scenarios support a new or an existing virtual network.",
                   "multiselect": false,
                   "selectAll": false,
@@ -82,32 +82,12 @@
                   "visible": true
                 },
                 {
-                  "name": "twoNicsInfo",
+                  "name": "scenarioInfo",
                   "type": "Microsoft.Common.InfoBox",
-                  "visible": "[equals(steps('basics').scenario.scenarioOption,'TwoNics')]",
+                  "visible": true,
                   "options": {
                     "icon": "Info",
-                    "text": "Single firewall: 2 vCPUs with the default size. Route your workload subnets to the trusted NIC (output trustedNextHopIP).",
-                    "uri": "https://github.com/dmauser/opnazure#architecture"
-                  }
-                },
-                {
-                  "name": "activeActiveInfo",
-                  "type": "Microsoft.Common.InfoBox",
-                  "visible": "[equals(steps('basics').scenario.scenarioOption,'Active-Active')]",
-                  "options": {
-                    "icon": "Info",
-                    "text": "HA pair: 4 vCPUs with the default size. Route your workload subnets to the internal load balancer frontend (output trustedNextHopIP). WebGUI on ports 50443 (Primary) and 50444 (Secondary).",
-                    "uri": "https://github.com/dmauser/opnazure#architecture"
-                  }
-                },
-                {
-                  "name": "glbInfo",
-                  "type": "Microsoft.Common.InfoBox",
-                  "visible": "[equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer')]",
-                  "options": {
-                    "icon": "Info",
-                    "text": "HA pair behind a Gateway Load Balancer: 4 vCPUs with the default size, plus 1 for the optional test application. The Gateway LB frontend takes the 4th address of the trusted subnet and the firewalls the 5th and 6th.",
+                    "text": "[if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),'Single firewall: 2 vCPUs with the default size. Route your workload subnets to the trusted NIC (output trustedNextHopIP).',if(equals(steps('basics').scenario.scenarioOption,'Active-Active'),'HA pair: 4 vCPUs with the default size. Route your workload subnets to the internal load balancer frontend (output trustedNextHopIP). WebGUI on ports 50443 (Primary) and 50444 (Secondary).','HA pair behind a Gateway Load Balancer: 4 vCPUs with the default size, plus 1 for the optional test application. The Gateway LB frontend takes the 4th address of the trusted subnet and the firewalls the 5th and 6th.'))]",
                     "uri": "https://github.com/dmauser/opnazure#architecture"
                   }
                 }
@@ -489,14 +469,22 @@
                   "visible": true
                 },
                 {
-                  "name": "SpotInfo",
-                  "type": "Microsoft.Common.InfoBox",
+                  "name": "SpotInfoSection",
+                  "type": "Microsoft.Common.Section",
+                  "label": "",
                   "visible": "[steps('firewall').availability.UseSpotInstances]",
-                  "options": {
-                    "icon": "Warning",
-                    "text": "Spot VMs can be evicted at any time and are not for production. With a B-series size selected, Standard_D2as_v5 is used instead. Eviction rates and prices per size and region: Azure portal > Virtual machines > Create > Azure Spot instance > See historical pricing and eviction rates.",
-                    "uri": "https://learn.microsoft.com/azure/virtual-machines/spot-vms"
-                  }
+                  "elements": [
+                    {
+                      "name": "SpotInfo",
+                      "type": "Microsoft.Common.InfoBox",
+                      "visible": true,
+                      "options": {
+                        "icon": "Warning",
+                        "text": "Spot VMs can be evicted at any time and are not for production. With a B-series size selected, Standard_D2as_v5 is used instead. Eviction rates and prices per size and region: Azure portal > Virtual machines > Create > Azure Spot instance > See historical pricing and eviction rates.",
+                        "uri": "https://learn.microsoft.com/azure/virtual-machines/spot-vms"
+                      }
+                    }
+                  ]
                 }
               ],
               "visible": true
@@ -532,13 +520,21 @@
                   "visible": true
                 },
                 {
-                  "name": "pwInfo",
-                  "type": "Microsoft.Common.InfoBox",
+                  "name": "pwInfoSection",
+                  "type": "Microsoft.Common.Section",
+                  "label": "",
                   "visible": "[empty(steps('firewall').opnsense.OpnSensePassword)]",
-                  "options": {
-                    "icon": "Warning",
-                    "text": "Without a password the firewall starts with root / opnsense, which anyone who can reach the WebGUI can try: set one here, or restrict access in the Networking step."
-                  }
+                  "elements": [
+                    {
+                      "name": "pwInfo",
+                      "type": "Microsoft.Common.InfoBox",
+                      "visible": true,
+                      "options": {
+                        "icon": "Warning",
+                        "text": "Without a password the firewall starts with root / opnsense, which anyone who can reach the WebGUI can try: set one here, or restrict access in the Networking step."
+                      }
+                    }
+                  ]
                 }
               ],
               "visible": true
@@ -970,13 +966,21 @@
                   "visible": "[not(equals(steps('basics').scenario.scenarioOption,'TwoNics'))]"
                 },
                 {
-                  "name": "pipNone",
-                  "type": "Microsoft.Common.InfoBox",
+                  "name": "pipNoneSection",
+                  "type": "Microsoft.Common.Section",
+                  "label": "",
                   "visible": "[and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),equals(steps('networking').publicAccess.publicIpTwoNics.newOrExistingOrNone,'none'))]",
-                  "options": {
-                    "icon": "Warning",
-                    "text": "No public IP: reach the WebGUI from the VNet (for example over a VPN or Bastion), and make sure the untrusted subnet has outbound internet access, or the setup cannot download OPNsense."
-                  }
+                  "elements": [
+                    {
+                      "name": "pipNone",
+                      "type": "Microsoft.Common.InfoBox",
+                      "visible": true,
+                      "options": {
+                        "icon": "Warning",
+                        "text": "No public IP: reach the WebGUI from the VNet (for example over a VPN or Bastion), and make sure the untrusted subnet has outbound internet access, or the setup cannot download OPNsense."
+                      }
+                    }
+                  ]
                 },
                 {
                   "name": "ManagementSourceIP",
@@ -992,13 +996,21 @@
                   "visible": true
                 },
                 {
-                  "name": "mgmtInfo",
-                  "type": "Microsoft.Common.InfoBox",
+                  "name": "mgmtInfoSection",
+                  "type": "Microsoft.Common.Section",
+                  "label": "",
                   "visible": "[equals(steps('networking').publicAccess.ManagementSourceIP,'*')]",
-                  "options": {
-                    "icon": "Warning",
-                    "text": "With * the WebGUI and SSH are open to the whole internet. Enter your public IP (for example 203.0.113.10/32) to allow only it."
-                  }
+                  "elements": [
+                    {
+                      "name": "mgmtInfo",
+                      "type": "Microsoft.Common.InfoBox",
+                      "visible": true,
+                      "options": {
+                        "icon": "Warning",
+                        "text": "With * the WebGUI and SSH are open to the whole internet. Enter your public IP (for example 203.0.113.10/32) to allow only it."
+                      }
+                    }
+                  ]
                 }
               ],
               "visible": true
