@@ -13,12 +13,25 @@ param ExternalLoadBalancerBackendAddressPoolId string = ''
 param InternalLoadBalancerBackendAddressPoolId string = ''
 param ExternalloadBalancerInboundNatRulesId string = ''
 param ShellScriptObj object = {}
+@sys.description('Base64 of the OPNsense root password (script argument 9). Secure, so it is not recorded in the deployment parameters.')
+@secure()
+param OpnSensePasswordB64 string = ''
 @sys.description('Static private IP of the trusted NIC. Empty (default) = dynamic. The Gateway Load Balancer scenario pins it: it is the VXLAN local endpoint and the HA sync peer.')
 param trustedNicPrivateIP string = ''
 param multiNicSupport bool
 @sys.description('FreeBSD marketplace image: publisher, offer, sku')
 param freebsdImage object
 param Location string = resourceGroup().location
+@sys.description('Availability zone of the VM (1, 2 or 3); empty = no zone (regional).')
+param zone string = ''
+@sys.description('Deploy the VM as an Azure Spot VM (evicted with Deallocate when Azure needs the capacity; no price cap).')
+param useSpot bool = false
+@sys.description('Tags per resource type, for example {"Microsoft.Compute/virtualMachines": {...}}.')
+param tagsByType object = {}
+@sys.description('OS disk type: Premium_LRS, StandardSSD_LRS or Standard_LRS.')
+param osDiskType string = 'Premium_LRS'
+@sys.description('Enable accelerated networking on both NICs (the VM size must support it).')
+param acceleratedNetworking bool = false
 
 var untrustedNicName = '${virtualMachineName}-Untrusted-NIC'
 var trustedNicName = '${virtualMachineName}-Trusted-NIC'
@@ -42,6 +55,8 @@ module untrustedNic '../vnet/nic.bicep' = {
     nsgId: nsgId
     loadBalancerBackendAddressPoolId: ExternalLoadBalancerBackendAddressPoolId
     loadBalancerInboundNatRules: ExternalloadBalancerInboundNatRulesId
+    tags: tagsByType[?'Microsoft.Network/networkInterfaces'] ?? {}
+    enableAcceleratedNetworking: acceleratedNetworking
   }
 }
 
@@ -55,13 +70,24 @@ module trustedNic '../vnet/nic.bicep' = if(multiNicSupport){
     nsgId: nsgId
     loadBalancerBackendAddressPoolId: InternalLoadBalancerBackendAddressPoolId
     privateIPAddress: trustedNicPrivateIP
+    tags: tagsByType[?'Microsoft.Network/networkInterfaces'] ?? {}
+    enableAcceleratedNetworking: acceleratedNetworking
   }
 }
 
 resource OPNsense 'Microsoft.Compute/virtualMachines@2023-07-01' = {
   name: virtualMachineName
   location: Location
+  tags: tagsByType[?'Microsoft.Compute/virtualMachines'] ?? {}
+  zones: empty(zone) ? null : [
+    zone
+  ]
   properties: {
+    priority: useSpot ? 'Spot' : null
+    evictionPolicy: useSpot ? 'Deallocate' : null
+    billingProfile: useSpot ? {
+      maxPrice: -1
+    } : null
     osProfile: {
       computerName: virtualMachineName
       adminUsername: TempUsername
@@ -78,6 +104,9 @@ resource OPNsense 'Microsoft.Compute/virtualMachines@2023-07-01' = {
     storageProfile: {
       osDisk: {
         createOption: 'FromImage'
+        managedDisk: {
+          storageAccountType: osDiskType
+        }
       }
       imageReference: {
         publisher: freebsdImage.publisher
@@ -121,6 +150,7 @@ resource vmext 'Microsoft.Compute/virtualMachines/extensions@2023-07-01' = {
   parent: OPNsense
   name: 'CustomScript'
   location: Location
+  tags: tagsByType[?'Microsoft.Compute/virtualMachines'] ?? {}
   properties: {
     publisher: 'Microsoft.OSTCExtensions'
     type: 'CustomScriptForLinux'
@@ -136,7 +166,7 @@ resource vmext 'Microsoft.Compute/virtualMachines/extensions@2023-07-01' = {
     // rules 1/0) are only appended for the Gateway Load Balancer roles.
     settings: {}
     protectedSettings: {
-      commandToExecute: '/bin/sh -c \'fetch -q "${OPNScriptURI}${ShellScriptName}" && exec sh "${ShellScriptName}" "${ShellScriptObj.OpnScriptURI}" "${ShellScriptObj.OpnVersion}" "${ShellScriptObj.WALinuxVersion}" "${ShellScriptObj.OpnType}" "${!empty(ShellScriptObj.TrustedSubnetName) ? cidrHost(contains(trustedSubnet.properties, 'addressPrefixes') ? trustedSubnet.properties.addressPrefixes[0] : trustedSubnet.properties.addressPrefix, 0) : ''}" "${!empty(ShellScriptObj.WindowsSubnetName) ? contains(windowsvmsubnet.properties, 'addressPrefixes') ? windowsvmsubnet.properties.addressPrefixes[0] : windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'}" "${ShellScriptObj.publicIPAddress}" "${ShellScriptObj.opnSenseSecondarytrustedNicIP}" "${ShellScriptObj.OpnSensePasswordB64}"${empty(ShellScriptObj.?GLBIP ?? '') ? '' : ' "${ShellScriptObj.?LocalIP ?? ''}" "${ShellScriptObj.?GLBIP ?? ''}" "${ShellScriptObj.?GLBTestApp ?? '0'}"'}\''
+      commandToExecute: '/bin/sh -c \'fetch -q "${OPNScriptURI}${ShellScriptName}" && exec sh "${ShellScriptName}" "${ShellScriptObj.OpnScriptURI}" "${ShellScriptObj.OpnVersion}" "${ShellScriptObj.WALinuxVersion}" "${ShellScriptObj.OpnType}" "${!empty(ShellScriptObj.TrustedSubnetName) ? cidrHost(contains(trustedSubnet.properties, 'addressPrefixes') ? trustedSubnet.properties.addressPrefixes[0] : trustedSubnet.properties.addressPrefix, 0) : ''}" "${!empty(ShellScriptObj.WindowsSubnetName) ? contains(windowsvmsubnet.properties, 'addressPrefixes') ? windowsvmsubnet.properties.addressPrefixes[0] : windowsvmsubnet.properties.addressPrefix : '1.1.1.1/32'}" "${ShellScriptObj.publicIPAddress}" "${ShellScriptObj.opnSenseSecondarytrustedNicIP}" "${OpnSensePasswordB64}"${empty(ShellScriptObj.?GLBIP ?? '') ? '' : ' "${ShellScriptObj.?LocalIP ?? ''}" "${ShellScriptObj.?GLBIP ?? ''}" "${ShellScriptObj.?GLBTestApp ?? '0'}"'}\''
     }
   }
 }
