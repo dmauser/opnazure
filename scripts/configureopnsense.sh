@@ -383,8 +383,8 @@ cat > /usr/local/libexec/waagent-compat/readlink <<'EOL'
 #!/bin/sh
 # GNU 'readlink -f': also resolves a path whose last component does not exist
 if [ "$1" = "-f" ] && [ $# -eq 2 ]; then
-    /usr/bin/realpath "$2" 2>/dev/null && exit 0
-    _d=$(/usr/bin/realpath "$(dirname "$2")") || exit 1
+    /bin/realpath "$2" 2>/dev/null && exit 0
+    _d=$(/bin/realpath "$(dirname "$2")") || exit 1
     echo "${_d%/}/$(basename "$2")"
     exit 0
 fi
