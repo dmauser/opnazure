@@ -144,7 +144,7 @@
                 "password": "OPNsense Admin Password",
                 "confirmPassword": "Confirm OPNsense Admin Password"
               },
-              "toolTip": "Password for the OPNsense root/admin account (WebGUI and SSH). Minimum 8 characters. Default: opnsense",
+              "toolTip": "Password for the OPNsense root/admin account (WebGUI and SSH). Minimum 8 characters. Default: opnsense. GatewayLoadBalancer test app: its VM (user azureuser) gets this password too when it has 3 of lowercase, uppercase, digit and special character; otherwise a random one (see the glbTestAppLogin output).",
               "constraints": {
                 "required": false,
                 "regex": "^.{8,72}$",
@@ -173,9 +173,22 @@
               "type": "Microsoft.Common.CheckBox",
               "label": "Deploy a test application chained to the Gateway Load Balancer",
               "defaultValue": true,
-              "toolTip": "Deploys an Ubuntu web server (Standard_B1s) behind its own Standard public load balancer, in its own VNet (10.100.0.0/16), with the load balancer frontend chained to the Gateway Load Balancer. The firewalls get two pass rules so HTTP (TCP 80) reaches it: open the glbTestAppUrl output. Uncheck to deploy only the firewall pair, with no rules (default deny), and chain your own application.",
+              "toolTip": "Deploys an Ubuntu web server (Standard_B1s) behind its own Standard public load balancer, in its own VNet (address space below, default 10.100.0.0/16), with the load balancer frontend chained to the Gateway Load Balancer. The firewalls get two pass rules so HTTP (TCP 80) reaches it: open the glbTestAppUrl output. Its VM signs in as azureuser with the OPNsense password (when that meets the Azure Linux password rules), through Serial Console: it has no public IP. Uncheck to deploy only the firewall pair, with no rules (default deny), and chain your own application.",
               "constraints": {},
               "visible": "[equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer')]"
+            },
+            {
+              "name": "GLBTestAppVnetAddress",
+              "type": "Microsoft.Common.TextBox",
+              "label": "Test application VNet address space",
+              "defaultValue": "10.100.0.0/16",
+              "toolTip": "CIDR of the test application VNet (/8 to /29). The app subnet is its first /24, or the whole VNet when it is a /24 or smaller. The VNet is not peered with the firewall VNet, so it may overlap it.",
+              "constraints": {
+                "required": true,
+                "regex": "^((25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1?\\d?\\d)/([89]|1\\d|2\\d)$",
+                "validationMessage": "Enter an IPv4 CIDR from /8 to /29, for example 10.100.0.0/16."
+              },
+              "visible": "[and(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualMachineConfig').DeployGLBTestApp)]"
             },
             {
               "name": "DeployWindows",
@@ -489,6 +502,7 @@
         "ManagementSourceIP": "[steps('VirtualMachineConfig').ManagementSourceIP]",
         "DeployWindows": "[and(steps('VirtualMachineConfig').DeployWindows,not(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer')))]",
         "DeployGLBTestApp": "[and(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualMachineConfig').DeployGLBTestApp)]",
+        "GLBTestAppVnetAddress": "[if(and(equals(steps('OPNSenseScenario').scenarioOption,'GatewayLoadBalancer'),steps('VirtualMachineConfig').DeployGLBTestApp),steps('VirtualMachineConfig').GLBTestAppVnetAddress,'10.100.0.0/16')]",
         "WinUsername": "[steps('VirtualMachineConfig').WinUsername]",
         "WinPassword": "[steps('VirtualMachineConfig').WinPassword]",
         "existingWindowsSubnet": "[if(and(equals(steps('OPNSenseScenario').scenarioOption,'Active-Active'),steps('VirtualMachineConfig').DeployWindows),steps('VirtualNetworkConfig').vnetActiveActiveWindows.subnets.Windows-Subnet.name,steps('VirtualNetworkConfig').vnetTwoNicsWindows.subnets.Windows-Subnet.name)]",
