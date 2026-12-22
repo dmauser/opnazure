@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **GatewayLoadBalancer test app outbound access.** The test app's load balancer gets an outbound rule, so the test VM can reach the internet (through the firewalls, from the test app's public IP). Before, it had no outbound path at all.
+
 ## [2026.12] - 2026-12-22
 
 OPNsense 26.7 on FreeBSD 15.1, a third scenario behind an Azure Gateway Load Balancer, and a redesigned portal wizard with many more deployment choices.

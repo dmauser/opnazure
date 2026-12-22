@@ -7,7 +7,9 @@
 // glbext, any in on glbint), so the app answers right after deployment.
 //
 // The web server is Python's http.server started by cloud-init: nothing is
-// downloaded, so the VM needs no outbound internet access.
+// downloaded at deployment. The load balancer's outbound rule gives the VM
+// internet access through the same chained frontend, so outbound traffic also
+// goes through the firewalls (it arrives on glbint).
 
 param Location string = resourceGroup().location
 @sys.description('Frontend IP configuration ID of the Gateway Load Balancer to chain to.')
@@ -162,7 +164,26 @@ resource lb 'Microsoft.Network/loadBalancers@2023-05-01' = {
           protocol: 'Tcp'
           frontendPort: 80
           backendPort: 80
+          // Required: the outbound rule below uses the same frontend.
           disableOutboundSnat: true
+        }
+      }
+    ]
+    // Outbound internet access for the VM (it has no public IP). SNAT uses the
+    // chained frontend, so the traffic goes through the Gateway LB as well.
+    outboundRules: [
+      {
+        name: 'outbound'
+        properties: {
+          protocol: 'All'
+          frontendIPConfigurations: [
+            {
+              id: resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', lbName, 'frontend')
+            }
+          ]
+          backendAddressPool: {
+            id: resourceId('Microsoft.Network/loadBalancers/backendAddressPools', lbName, 'app')
+          }
         }
       }
     ]
