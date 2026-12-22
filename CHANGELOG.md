@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- **Active-Active: outbound internet from subnets behind the firewalls could fail on one firewall.** When the external load balancer's public IP came first on the untrusted NIC (it depends on the boot order), outbound NAT used it as source, and Azure drops those packets. The public IP is now a virtual IP on the loopback interface.
+- **Active-Active: outbound internet from subnets behind the firewalls could fail on one firewall.** When the external load balancer's public IP came first on the untrusted NIC (it depends on the boot order), outbound NAT used it as source, and Azure drops those packets. The public IP is now a virtual IP on the loopback interface. Existing deployments: on the Primary, in **Interfaces › Virtual IPs › Settings**, set the `ELB-IP` entry's interface to *Loopback* and apply, sync to the Secondary (*System › High Availability › Status › Synchronize*), then reboot the firewalls one at a time: the address stays on the untrusted NIC until a reboot.
 
 ## [2026.12] - 2026-12-22
 
@@ -86,6 +86,7 @@ OPNsense 26.7 on FreeBSD 15.1, a third scenario behind an Azure Gateway Load Bal
   - the `python` link points at the interpreter, not at `python3.x-config`;
   - `dmidecode` is installed, so the agent keeps its state over the reboot instead of re-running the Custom Script extension, which then failed and left the VM *Updating* forever.
 - **GatewayLoadBalancer test app outbound access.** The test app's load balancer gets an outbound rule, so the test VM can reach the internet (through the firewalls, from the test app's public IP). Before, it had no outbound path at all.
+- **OPNsense no longer boot-loops on MANA hosts.** With accelerated networking on a host with the Microsoft Azure Network Adapter (MANA, used by Intel v6 sizes such as `Standard_D4s_v6`), FreeBSD's MANA driver made OPNsense's kernel panic at every boot, although the deployment reported success. The setup now keeps that driver from loading, so the firewall uses Azure's synthetic network interface on those hosts. Mellanox hosts keep full accelerated networking. [Known limitations](README.md#known-limitations) explains how to protect firewalls deployed before this release, which boot-loop on MANA hosts once updated to OPNsense 26.7.9 or later, and how to recover one that already does.
 
 ### Security
 

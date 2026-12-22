@@ -141,7 +141,7 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
 > [!WARNING]
 > With the default `ManagementSourceIP` of `*`, the WebGUI and the optional Windows VM's RDP (TCP 3389, on its own public IP) are reachable from **any** source. Set `ManagementSourceIP` to your public IP (for example `203.0.113.10/32`) to restrict them.
 
-**Active-Active details:** OPNsense answers the load balancers' health probes (TCP 443), the external load balancer's public IP is configured as a virtual IP on the loopback interface for floating-IP rules, and the external load balancer has an example floating-IP rule for TCP 3389 plus an outbound SNAT rule for both firewalls. The firewalls NAT outbound traffic from the trusted subnet and the Windows VM subnet; for other subnets behind them (spokes), add a LAN pass rule, an outbound NAT rule (**Firewall › NAT › Source NAT**, interface WAN, translation *Interface address*) and a static route through `LAN_GW`, like the inbound DNAT's route below.
+**Active-Active details:** OPNsense answers the load balancers' health probes (TCP 443), the external load balancer's public IP is configured as a virtual IP on the loopback interface for floating-IP rules, and the external load balancer has an example floating-IP rule for TCP 3389 plus an outbound SNAT rule for both firewalls. The firewalls NAT outbound traffic from the trusted subnet and the Windows VM subnet; for other subnets behind them (spokes), add a LAN pass rule, an outbound NAT rule (**Firewall › NAT › Source NAT**, interface WAN, translation *Interface address*) and a static route to the subnet through `LAN_GW` (**System › Routes › Configuration**).
 
 <a id="inbound-dnat"></a>**Inbound DNAT with flow symmetry (Active-Active, optional):** set `InboundDNATTargetIP` to a server behind the firewalls (for example the Windows VM, which gets `10.0.2.4` in a new VNet) and each firewall forwards the example rule's TCP 3389 to it:
 
@@ -246,7 +246,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `virtualMachineSize` | `Standard_B2s` | Any x64 size with Generation 2 support and 2 NICs (every current x64 size qualifies); the portal hides ARM64 and Generation 1-only sizes. B-series for labs, D-series (for example `Standard_D2as_v5`, `Standard_D4as_v5`) for steady throughput. See [Sizing, zones and Spot](#sizing-zones-and-spot) |
 | `UseAvailabilityZones` | `false` | Put the OPNsense VMs in [availability zones](#sizing-zones-and-spot): TwoNics zone 1; HA pairs Primary zone 1, Secondary zone 2. The OPNsense public IP becomes zone-redundant |
 | `OsDiskType` | `Premium_LRS` | OPNsense OS disk: `Premium_LRS`, `StandardSSD_LRS` or `Standard_LRS`. Premium needs a size with premium storage (an `s` in the name) |
-| `EnableAcceleratedNetworking` | `false` | Accelerated networking (SR-IOV) on both OPNsense NICs. Needs a size with **4 or more vCPUs** that supports it (for example `Standard_D4as_v5`): 2 vCPU sizes allow it on only one NIC, so the deployment fails, and B-series v1 doesn't support it |
+| `EnableAcceleratedNetworking` | `false` | Accelerated networking (SR-IOV) on both OPNsense NICs. Needs a size with **4 or more vCPUs** that supports it (for example `Standard_D4as_v5`): 2 vCPU sizes allow it on only one NIC, so the deployment fails, and B-series v1 doesn't support it. On MANA hosts (Intel v6 sizes such as `Standard_D4s_v6`) the firewall uses Azure's synthetic interface instead: see [Known limitations](#known-limitations) |
 | `PublicIPOption` | `new` | OPNsense public IP: `new`, `existing` (set `existingPublicIPId`: Standard, static, unused, same region), or for TwoNics only `setupOnly` (a public IP for the setup, detached afterwards) or `none` (you provide outbound access). Without a public IP you need a **jump box** to reach the WebGUI: see [Firewall without a public IP](#no-public-ip) |
 | `PublicIPName`, `existingPublicIPId` | | Name of a new public IP (default `<virtualMachineName>-PublicIP`), or the resource ID of an existing one |
 | `Tags`, `TagsByResource` | `{}` | Tags for every resource the template creates; `TagsByResource` (what the portal's *Tags* step sends) sets them per resource type and wins over `Tags` |
@@ -372,6 +372,15 @@ The template always deploys the `latest` version of the FreeBSD 15.1 image. If a
 - **Custom Script extension 1.x.** FreeBSD only supports the legacy `CustomScriptForLinux` 1.x extension, which does not run on Python 3.12 or later. FreeBSD 15.1 ships Python 3.11, so this works today; a future image with a newer Python will break deployments until Microsoft updates the extension. The weekly test watches for this; see [Custom Script extension broken](#custom-script-extension-broken).
 - The Azure Linux Agent is built from source (`WALinuxVersion`) because OPNsense does not ship it.
 - Run Command is the only VM extension that works after the setup, and only with `EnableRunCommand=true`. See [Run Command](#run-command).
+- **No MANA acceleration yet.** Some Azure hosts use the Microsoft Azure Network Adapter ([MANA](https://learn.microsoft.com/azure/virtual-network/accelerated-networking-mana-overview)): always for Intel v6 sizes such as `Standard_D4s_v6`, and depending on the host for other sizes such as Intel v5. On those hosts, FreeBSD's MANA driver crashes OPNsense 26.7.9 and later at every boot ([opnsense/src#375](https://github.com/opnsense/src/issues/375), tracked in [#122](https://github.com/dmauser/opnazure/issues/122)). New deployments keep that driver from loading (`devmatch_blocklist="if_mana"` in `/etc/rc.conf`). On a MANA host the firewall then works through Azure's synthetic network interface, which Azure serves at near line rate. Mellanox hosts (for example AMD sizes such as `Standard_D4as_v5` and `Standard_D4as_v6`) use full accelerated networking.
+
+  **Firewalls deployed before 2026-12-22** don't have that setting. They boot-loop on a MANA host after updating to OPNsense 26.7.9 or later, even with accelerated networking turned off. Before you update, keep the driver from attaching in either of these ways, then reboot:
+  - **Shell** (console or SSH, option 8): `sysrc devmatch_blocklist+=" if_mana"`. This is the same setting new deployments get, and it's tested on OPNsense.
+  - **WebGUI:** **System > Settings > Tunables**, add `hint.mana.0.disabled` with value `1`. This is tested on FreeBSD 15.1 but not yet on OPNsense.
+
+  A firewall that is already boot-looping can be recovered in either of these ways (not tested here):
+  - Stop (deallocate) and start the VM until Azure places it on a Mellanox host, then apply the setting.
+  - From the [serial console](https://learn.microsoft.com/troubleshoot/azure/virtual-machines/serial-console-overview), choose **Escape to loader prompt** in the boot menu, enter `set hint.mana.0.disabled=1`, then `boot`, then apply the setting.
 
 ## Development
 
@@ -412,7 +421,7 @@ Both deployment tests run [`deployment-test.yml`](.github/workflows/deployment-t
 
 ## Changelog
 
-What changed in each release: [CHANGELOG.md](CHANGELOG.md). Latest: **2026.12** (OPNsense 26.7 on FreeBSD 15.1, the GatewayLoadBalancer scenario, availability zones, Spot, public IP choices, Azure Run Command, a redesigned portal wizard, and resource names and tags that identify each deployment).
+What changed in each release: [CHANGELOG.md](CHANGELOG.md). Latest: **2026.12** (OPNsense 26.7 on FreeBSD 15.1, the GatewayLoadBalancer scenario, availability zones, Spot, public IP choices, Azure Run Command, a redesigned portal wizard, resource names and tags that identify each deployment, and a fix for boot loops on MANA hosts).
 
 ## Hands-on labs
 

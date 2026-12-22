@@ -525,6 +525,18 @@ log "Configuring static ARP entry for Azure Internal VIP (168.63.129.16)..."
 service static_arp start
 echo 'service static_arp start' >> /usr/local/etc/rc.syshook.d/start/20-freebsd
 
+# ── MANA (Microsoft Azure Network Adapter) ───────────────────────────────────
+# With accelerated networking on MANA hosts (Intel v6 sizes; other sizes may be
+# placed there), devmatch loads if_mana at boot. OPNsense's boot then reads every
+# sysctl ("system sysctl gather") before the MANA ports are up, and the driver's
+# aggregated TX counters (mana_sysctl_tx_stat_agg_u64) dereference queues that
+# don't exist yet: kernel panic at every boot (FreeBSD 15.1, unfixed in main).
+# Keep the driver unloaded: traffic stays on the synthetic hn interfaces, which
+# Azure serves at near line rate on MANA hosts. Mellanox (mlx4/mlx5) is unaffected.
+# Remove this line once the driver is fixed.
+log "Blocking automatic loading of the MANA driver (if_mana)..."
+sysrc devmatch_blocklist+=" if_mana"
+
 # ── Gateway Load Balancer VXLAN data path (GLB roles only) ──────────────────
 #   GLB --VXLAN VNI 800 / UDP 10800 (internal tunnel)--> vxlan0 (glbint) --+
 #   GLB --VXLAN VNI 801 / UDP 10801 (external tunnel)--> vxlan1 (glbext) --+-- bridge0
