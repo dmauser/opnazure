@@ -1030,6 +1030,19 @@
                     "validationMessage": "Enter an IPv4 address, an IPv4 CIDR (for example 203.0.113.10/32) or *."
                   },
                   "visible": true
+                },
+                {
+                  "name": "InboundDNATTargetIP",
+                  "type": "Microsoft.Common.TextBox",
+                  "label": "Inbound DNAT example target (optional)",
+                  "defaultValue": "",
+                  "toolTip": "Private IP of a server behind the firewalls, for example the Windows VM (in a new VNet it gets the subnet's first usable address, such as 10.0.2.4). Each firewall forwards the external load balancer's example rule (TCP 3389) to it and SNATs the traffic to its own trusted address, so the reply returns to the firewall that took the flow. The server sees the firewall's IP as the source. Empty = no DNAT rule.",
+                  "constraints": {
+                    "required": false,
+                    "regex": "^((\\d{1,3}\\.){3}\\d{1,3})?$",
+                    "validationMessage": "Enter an IPv4 address, or leave it empty."
+                  },
+                  "visible": "[equals(steps('basics').scenario.scenarioOption,'Active-Active')]"
                 }
               ],
               "visible": true
@@ -1187,6 +1200,7 @@
         "AcceptFreeBSDTerms": "[steps('basics').marketplace.AcceptFreeBSDTerms]",
         "OpnSensePassword": "[if(empty(steps('firewall').opnsense.OpnSensePassword),'opnsense',steps('firewall').opnsense.OpnSensePassword)]",
         "ManagementSourceIP": "[steps('networking').publicAccess.ManagementSourceIP]",
+        "InboundDNATTargetIP": "[if(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('networking').publicAccess.InboundDNATTargetIP,'')]",
         "DeployWindows": "[and(steps('addons').windows.DeployWindows,not(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer')))]",
         "UseAvailabilityZones": "[steps('firewall').availability.UseAvailabilityZones]",
         "PrimaryZone": "[if(steps('firewall').availability.UseAvailabilityZones, steps('firewall').availability.PrimaryZone, '1')]",

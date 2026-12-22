@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Inbound DNAT example with flow symmetry** (Active-Active, `InboundDNATTargetIP`; portal: *Inbound DNAT example target* under Networking). Each firewall forwards the external load balancer's TCP 3389 rule to the given server and SNATs that traffic to its own trusted address, so replies return to the firewall that took the flow without relying on pfsync. Traffic through the internal load balancer is not SNATed. See [Inbound DNAT](README.md#inbound-dnat).
+
 ## [2026.12] - 2026-12-22
 
 OPNsense 26.7 on FreeBSD 15.1, a third scenario behind an Azure Gateway Load Balancer, and a redesigned portal wizard with many more deployment choices.

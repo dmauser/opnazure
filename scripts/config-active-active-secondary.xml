@@ -987,6 +987,35 @@
             <description>NAT Windows-VM-Subnet</description>
             <audit/>
           </rule>
+          <!-- INBOUND-DNAT-EXAMPLE-BEGIN: SNAT only the traffic the DNAT rule tagged, so its reply returns to this firewall -->
+          <rule uuid="4bc4740c-cb07-4ef3-a4ad-0196da86b782">
+            <enabled>1</enabled>
+            <nonat>0</nonat>
+            <nosync>0</nosync>
+            <sequence>31</sequence>
+            <interface>lan</interface>
+            <ipprotocol>inet</ipprotocol>
+            <protocol>tcp</protocol>
+            <source_net>any</source_net>
+            <source_not>0</source_not>
+            <source_port/>
+            <destination_net>ddd.ddd.ddd.ddd</destination_net>
+            <destination_not>0</destination_not>
+            <destination_port>3389</destination_port>
+            <target>lanip</target>
+            <target_port/>
+            <poolopts/>
+            <poolopts_sourcehashkey/>
+            <staticnatport>0</staticnatport>
+            <log>0</log>
+            <categories/>
+            <tag/>
+            <tagged>INBOUND_DNAT</tagged>
+            <endpoint-independent>0</endpoint-independent>
+            <description>Example inbound DNAT: SNAT to the LAN address for flow symmetry</description>
+            <audit/>
+          </rule>
+          <!-- INBOUND-DNAT-EXAMPLE-END -->
         </snatrules>
         <npt/>
         <onetoone/>
@@ -1030,6 +1059,38 @@
   </cert>
   <ppps/>
   <nat>
+    <!-- INBOUND-DNAT-EXAMPLE-BEGIN: kept when InboundDNATTargetIP is set, deleted by configureopnsense.sh otherwise -->
+    <rule uuid="cf50d3f3-b26e-4d6d-8c28-ae65d3e004ec">
+      <sequence>1</sequence>
+      <disabled>0</disabled>
+      <nordr>0</nordr>
+      <interface>wan</interface>
+      <ipprotocol>inet</ipprotocol>
+      <protocol>tcp</protocol>
+      <source>
+        <network>any</network>
+        <port/>
+        <not>0</not>
+      </source>
+      <destination>
+        <network>www.www.www.www</network>
+        <port>3389</port>
+        <not>0</not>
+      </destination>
+      <target>ddd.ddd.ddd.ddd</target>
+      <local-port>3389</local-port>
+      <poolopts/>
+      <log>0</log>
+      <category/>
+      <descr>Example inbound DNAT: external LB TCP 3389 to InboundDNATTargetIP</descr>
+      <tag>INBOUND_DNAT</tag>
+      <tagged/>
+      <nosync>0</nosync>
+      <natreflection/>
+      <pass>pass</pass>
+      <audit/>
+    </rule>
+    <!-- INBOUND-DNAT-EXAMPLE-END -->
     <outbound>
       <mode>hybrid</mode>
     </outbound>

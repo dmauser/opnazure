@@ -37,6 +37,10 @@
 # $14 = RunCommand       1 (default) = set up Azure Run Command support (Linux binary
 #                        compatibility for the RunCommandLinux extension), 0 = skip it.
 #                        The template only passes it (and empty 10-13 before it) for 0.
+# $15 = InboundDNATTarget Primary/Secondary only: private IP the example inbound DNAT
+#                        sends the external LB's TCP 3389 to, SNATed to the LAN address
+#                        so the reply returns to the same firewall. Empty (default) =
+#                        the example rules are removed. Passed with 10-14 before it.
 # For GLB-Primary, $8 is the GLB-Secondary's trusted IP (HA sync peer). New
 # arguments are only ever appended, so older templates keep working.
 
@@ -58,6 +62,7 @@ case "$OPN_CONFIG_URI" in
     *) OPN_CONFIG_URI="${OPN_CONFIG_URI}/" ;;
 esac
 RUN_COMMAND="${14:-1}"
+INBOUND_DNAT_TARGET="${15:-}"
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 log() {
@@ -67,7 +72,7 @@ log() {
 # ── Input Validation ──────────────────────────────────────────────────────────
 if [ -z "$OPN_SCRIPT_URI" ] || [ -z "$OPN_VERSION" ] || [ -z "$WA_LINUX_VERSION" ] || [ -z "$ROLE" ]; then
     echo "ERROR: Missing required parameters."
-    echo "Usage: $0 <OPNScriptURI> <OpnVersion> <WALinuxVersion> <Primary|Secondary|TwoNics|GLB-Primary|GLB-Secondary> <TrustedGateway> <WindowsVMSubnet> [ELBVip] [SecondaryIP] [PasswordB64] [LocalIP] [GLBIP] [GLBTestApp 1|0] [RunCommand 1|0]"
+    echo "Usage: $0 <OPNScriptURI> <OpnVersion> <WALinuxVersion> <Primary|Secondary|TwoNics|GLB-Primary|GLB-Secondary> <TrustedGateway> <WindowsVMSubnet> [ELBVip] [SecondaryIP] [PasswordB64] [LocalIP] [GLBIP] [GLBTestApp 1|0] [ConfigURI] [RunCommand 1|0] [InboundDNATTarget]"
     exit 1
 fi
 
@@ -134,6 +139,10 @@ case "$RUN_COMMAND" in
     0|1) ;;
     *) die "Invalid RunCommand '${RUN_COMMAND}' (argument 14): must be 1 or 0." ;;
 esac
+
+if [ -n "$INBOUND_DNAT_TARGET" ]; then
+    echo "$INBOUND_DNAT_TARGET" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || die "Invalid InboundDNATTarget '${INBOUND_DNAT_TARGET}' (argument 15): must be an IPv4 address."
+fi
 
 # ── Password Handling ─────────────────────────────────────────────────────────
 # Decode base64-encoded password (passed securely via protectedSettings)
@@ -243,8 +252,19 @@ fi
 
 # Fail if any placeholder was left unreplaced in a config template
 check_placeholders() {
-    if grep -qE 'yyy\.yyy|zzz\.zzz|www\.www|xxx\.xxx|lll\.lll|rrr\.rrr' "$1"; then
+    if grep -qE 'yyy\.yyy|zzz\.zzz|www\.www|xxx\.xxx|lll\.lll|rrr\.rrr|ddd\.ddd' "$1"; then
         die "Unreplaced placeholder left in $1."
+    fi
+}
+
+# Active-Active: keep the example inbound DNAT + LAN SNAT (placeholder ddd = target)
+# when a target was given, otherwise delete the INBOUND-DNAT-EXAMPLE blocks.
+apply_inbound_dnat() {
+    if [ -n "$INBOUND_DNAT_TARGET" ]; then
+        sed -i "" "s/ddd\.ddd\.ddd\.ddd/${INBOUND_DNAT_TARGET}/g" "$1"
+        log "Inbound DNAT example: external LB TCP 3389 -> ${INBOUND_DNAT_TARGET}:3389, SNAT to the LAN address."
+    else
+        sed -i "" '/INBOUND-DNAT-EXAMPLE-BEGIN/,/INBOUND-DNAT-EXAMPLE-END/d' "$1"
     fi
 }
 
@@ -262,6 +282,7 @@ if [ "$ROLE" = "Primary" ]; then
     sed -i "" "s/<hostname>OPNsense<\/hostname>/<hostname>OPNsense-Primary<\/hostname>/" config-active-active-primary.xml
     replace_password_hash config-active-active-primary.xml "$OPN_HASH"
     replace_ha_sync_password config-active-active-primary.xml "$OPN_PASSWORD"
+    apply_inbound_dnat config-active-active-primary.xml
     check_placeholders config-active-active-primary.xml
     cp config-active-active-primary.xml /usr/local/etc/config.xml || die "Failed to install config.xml"
 
@@ -273,6 +294,7 @@ elif [ "$ROLE" = "Secondary" ]; then
     sed -i "" "s/www.www.www.www/${ELB_VIP}/" config-active-active-secondary.xml
     sed -i "" "s/<hostname>OPNsense<\/hostname>/<hostname>OPNsense-Secondary<\/hostname>/" config-active-active-secondary.xml
     replace_password_hash config-active-active-secondary.xml "$OPN_HASH"
+    apply_inbound_dnat config-active-active-secondary.xml
     check_placeholders config-active-active-secondary.xml
     cp config-active-active-secondary.xml /usr/local/etc/config.xml || die "Failed to install config.xml"
 

@@ -145,6 +145,9 @@ param GLBTestAppVnetAddress string = '10.100.0.0/16'
 @minLength(1)
 param ManagementSourceIP string = '*'
 
+@sys.description('Active-Active only: private IP of a server behind the firewalls (for example the Windows VM) for the example inbound DNAT. Each firewall then forwards the external load balancer\'s floating-IP rule (TCP 3389) to this IP and SNATs it to its own trusted (LAN) address, so the reply returns to the firewall that took the flow, whichever one the load balancer picked; the server sees the firewall\'s IP as the source. Empty (default) = no DNAT rule.')
+param InboundDNATTargetIP string = ''
+
 param Location string = resourceGroup().location
 
 @sys.description('Accept the FreeBSD marketplace image terms in this subscription as part of the deployment (same as az vm image terms accept). Requires permission to deploy at subscription scope; set to false if the terms are already accepted or you lack that permission.')
@@ -441,6 +444,12 @@ module checkPublicIPNone 'modules/checks/fail.bicep' = if (isHAPair && noFirewal
   name: 'check-public-ip'
   params: {
     message: any('${scenarioOption}: PublicIPOption ${PublicIPOption} is only supported with TwoNics: Active-Active and GatewayLoadBalancer need a public IP for the external load balancer.')
+  }
+}
+module checkInboundDNATTarget 'modules/checks/fail.bicep' = if (!empty(InboundDNATTargetIP) && !isActiveActive) {
+  name: 'check-inbound-dnat-target'
+  params: {
+    message: any('InboundDNATTargetIP "${InboundDNATTargetIP}": the example inbound DNAT is only supported with Active-Active (scenarioOption is ${scenarioOption}).')
   }
 }
 module checkExistingPublicIPId 'modules/checks/fail.bicep' = if (useExistingPublicIP && length(split(existingPublicIPId, '/')) != 9) {
@@ -774,6 +783,7 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(isHAPair){
       LocalIP: isGLB ? glbAddresses!.outputs.secondaryTrustedIP : ''
       GLBIP: isGLB ? glbAddresses!.outputs.glbFrontendIP : ''
       GLBTestApp: deployGLBTestApp ? '1' : '0'
+      InboundDNATTarget: isActiveActive ? InboundDNATTargetIP : ''
     }
     OpnSensePasswordB64: OpnSensePasswordB64
     trustedNicPrivateIP: isGLB ? glbAddresses!.outputs.secondaryTrustedIP : ''
@@ -825,6 +835,7 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(isHAPair){
       LocalIP: isGLB ? glbAddresses!.outputs.primaryTrustedIP : ''
       GLBIP: isGLB ? glbAddresses!.outputs.glbFrontendIP : ''
       GLBTestApp: deployGLBTestApp ? '1' : '0'
+      InboundDNATTarget: isActiveActive ? InboundDNATTargetIP : ''
     }
     OpnSensePasswordB64: OpnSensePasswordB64
     trustedNicPrivateIP: isGLB ? glbAddresses!.outputs.primaryTrustedIP : ''

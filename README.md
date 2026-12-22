@@ -143,6 +143,14 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
 
 **Active-Active details:** OPNsense answers the load balancers' health probes (TCP 443), the external load balancer's public IP is configured as a virtual IP for floating-IP rules, and the external load balancer has an example floating-IP rule for TCP 3389 plus an outbound SNAT rule for both firewalls.
 
+<a id="inbound-dnat"></a>**Inbound DNAT with flow symmetry (Active-Active, optional):** set `InboundDNATTargetIP` to a server behind the firewalls (for example the Windows VM, which gets `10.0.2.4` in a new VNet) and each firewall forwards the example rule's TCP 3389 to it:
+
+- **Destination NAT** on WAN: the external LB's public IP, TCP 3389 → `InboundDNATTargetIP`:3389. It passes the traffic itself and tags it `INBOUND_DNAT`.
+- **Source NAT** on LAN, for the tagged traffic only: to the firewall's own trusted address. The server replies to that firewall directly instead of through its UDR and the internal LB, which could hash the reply to the other firewall. Azure doesn't keep flows symmetric across an external and an internal load balancer ([HA ports](https://learn.microsoft.com/azure/load-balancer/load-balancer-ha-ports-overview#flow-symmetry)); this way it doesn't depend on pfsync, so it also holds with more than two firewalls.
+- The server sees the firewall's trusted IP as the source, not the client's. Traffic that comes in through the internal LB (spokes, on-premises) isn't tagged, so it keeps its source IP: an internal LB with HA ports and one backend pool keeps both directions of a flow on the same firewall.
+- With `ManagementSourceIP` set, the Windows VM's NSG only allows RDP from that IP; the DNAT traffic arrives from a firewall's trusted IP, so allow the trusted subnet too.
+- To publish other services, copy both rules in **Firewall › NAT › Destination NAT** and **Source NAT** and add a floating-IP rule for the port on the external load balancer.
+
 **GatewayLoadBalancer details:** the [Gateway Load Balancer](https://learn.microsoft.com/azure/load-balancer/gateway-overview) sends every packet for a chained frontend through one of the firewalls in VXLAN, and the firewall sends it back to the Gateway LB, which delivers it. Inbound and return traffic of a flow use the same firewall.
 
 - Fixed addresses in the trusted subnet: Gateway LB frontend at the 4th address (`10.0.1.4` in a `/24`), Primary at the 5th (`.5`), Secondary at the 6th (`.6`). In an existing subnet these must be free.
@@ -236,6 +244,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `UseSpotInstances` | `false` | Deploy the OPNsense VMs as [Azure Spot VMs](#sizing-zones-and-spot) (labs and tests only: they can be evicted). A B-series size is replaced by `Standard_D2as_v5` |
 | `OpnSensePassword` | `opnsense` | Root password for the WebGUI and SSH (8–72 characters). In Active-Active and GatewayLoadBalancer it is also the HA sync password, and the [GLB test VM](#glb-test-app)'s `azureuser` password when it has 3 of lowercase, uppercase, digit and special character. Secure: not recorded in the deployment's parameters |
 | `ManagementSourceIP` | `*` | Public IP or CIDR allowed to reach the WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the Windows VM. `*` allows any source. If you publish your own service on TCP 443 or 22 through the firewall, keep `*` or add an NSG rule for it |
+| `InboundDNATTargetIP` | | Active-Active only: private IP of a server behind the firewalls for the example [inbound DNAT](#inbound-dnat) of the external LB's TCP 3389, SNATed to the firewall's trusted address for flow symmetry. Empty = no DNAT rule |
 | `OpnVersion` | `26.7` | OPNsense series to install. Must be 26.7 or later ([why](#known-limitations)) |
 | `AcceptFreeBSDTerms` | `true` | Accept the FreeBSD image terms during deployment (needs subscription-scope rights) |
 | `existingvirtualNetwork` | `new` | `new` or `existing` |
@@ -339,7 +348,7 @@ The template always deploys the `latest` version of the FreeBSD 15.1 image. If a
 
    For GatewayLoadBalancer, use roles `GLB-Secondary` / `GLB-Primary`, the Secondary's trusted IP as argument 8 (Primary only), and append three arguments: the firewall's own trusted NIC IP, the Gateway LB frontend IP, and `1` to add the test app's firewall rules (`0` for none).
 
-   To skip the [Run Command](#run-command) setup (`EnableRunCommand=false`), append `0` as argument 14. Pass empty arguments (`""`) for any of 10 to 13 you don't use.
+   To skip the [Run Command](#run-command) setup (`EnableRunCommand=false`), append `0` as argument 14. For the Active-Active inbound DNAT example (`InboundDNATTargetIP`), pass the target IP as argument 15, with argument 14 (`1` or `0`) before it. Pass empty arguments (`""`) for any of 10 to 13 you don't use.
 
 4. The VM reboots into OPNsense about a minute after the script ends.
 
