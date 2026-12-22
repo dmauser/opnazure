@@ -21,7 +21,7 @@
 # $1 = OPNScriptURI      Base URI for fetching config/scripts
 # $2 = OpnVersion        OPNsense version to install
 # $3 = WALinuxVersion    WALinuxAgent version to install
-# $4 = Role              VM role: Primary | Secondary | TwoNics | GLB-Primary | GLB-Secondary
+# $4 = Role              VM role: Primary | Secondary | TwoNics | GLB-Primary | GLB-Secondary | VMSS
 # $5 = TrustedGateway    Trusted subnet gateway IP (first host, computed in Bicep with cidrHost)
 # $6 = WindowsVMSubnet   Windows Management VM subnet prefix (for routing)
 # $7 = ELBVip            External Load Balancer VIP (Primary only)
@@ -37,10 +37,14 @@
 # $14 = RunCommand       1 (default) = set up Azure Run Command support (Linux binary
 #                        compatibility for the RunCommandLinux extension), 0 = skip it.
 #                        The template only passes it (and empty 10-13 before it) for 0.
-# $15 = InboundDNATTarget Primary/Secondary only: private IP the example inbound DNAT
+# $15 = InboundDNATTarget Primary/Secondary/VMSS only: private IP the example inbound DNAT
 #                        sends the external LB's TCP 3389 to, SNATed to the LAN address
 #                        so the reply returns to the same firewall. Empty (default) =
 #                        the example rules are removed. Passed with 10-14 before it.
+# $16 = ConfigSyncURL    VMSS only: Azure Storage container URL with a SAS token
+#                        (read, create, write). Every instance keeps its config in
+#                        step through a blob there (opnazure-configsync.sh). Empty =
+#                        no sync. Passed with 10-15 before it.
 # For GLB-Primary, $8 is the GLB-Secondary's trusted IP (HA sync peer). New
 # arguments are only ever appended, so older templates keep working.
 
@@ -63,6 +67,7 @@ case "$OPN_CONFIG_URI" in
 esac
 RUN_COMMAND="${14:-1}"
 INBOUND_DNAT_TARGET="${15:-}"
+CONFIG_SYNC_URL="${16:-}"
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 log() {
@@ -72,7 +77,7 @@ log() {
 # ── Input Validation ──────────────────────────────────────────────────────────
 if [ -z "$OPN_SCRIPT_URI" ] || [ -z "$OPN_VERSION" ] || [ -z "$WA_LINUX_VERSION" ] || [ -z "$ROLE" ]; then
     echo "ERROR: Missing required parameters."
-    echo "Usage: $0 <OPNScriptURI> <OpnVersion> <WALinuxVersion> <Primary|Secondary|TwoNics|GLB-Primary|GLB-Secondary> <TrustedGateway> <WindowsVMSubnet> [ELBVip] [SecondaryIP] [PasswordB64] [LocalIP] [GLBIP] [GLBTestApp 1|0] [ConfigURI] [RunCommand 1|0] [InboundDNATTarget]"
+    echo "Usage: $0 <OPNScriptURI> <OpnVersion> <WALinuxVersion> <Primary|Secondary|TwoNics|GLB-Primary|GLB-Secondary|VMSS> <TrustedGateway> <WindowsVMSubnet> [ELBVip] [SecondaryIP] [PasswordB64] [LocalIP] [GLBIP] [GLBTestApp 1|0] [ConfigURI] [RunCommand 1|0] [InboundDNATTarget] [ConfigSyncURL]"
     exit 1
 fi
 
@@ -124,13 +129,19 @@ echo "$TRUSTED_GW" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || die "Invalid tr
 
 case "$ROLE" in
     Primary|Secondary|TwoNics) ;;
+    VMSS)
+        case "$CONFIG_SYNC_URL" in
+            ''|https://*\?*) ;;
+            *) die "Invalid ConfigSyncURL (argument 16): must be an https container URL with a SAS token." ;;
+        esac
+        ;;
     GLB-Primary|GLB-Secondary)
         for _ip in "$LOCAL_IP" "$GLB_IP"; do
             echo "$_ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || die "${ROLE} requires LocalIP and GLBIP (got '${_ip}')."
         done
         ;;
     *)
-        echo "ERROR: Invalid role '${ROLE}'. Must be Primary, Secondary, TwoNics, GLB-Primary or GLB-Secondary."
+        echo "ERROR: Invalid role '${ROLE}'. Must be Primary, Secondary, TwoNics, GLB-Primary, GLB-Secondary or VMSS."
         exit 1
         ;;
 esac
@@ -297,6 +308,23 @@ elif [ "$ROLE" = "Secondary" ]; then
     apply_inbound_dnat config-active-active-secondary.xml
     check_placeholders config-active-active-secondary.xml
     cp config-active-active-secondary.xml /usr/local/etc/config.xml || die "Failed to install config.xml"
+
+elif [ "$ROLE" = "VMSS" ]; then
+    # Scale-set instance: the Secondary config, which has no per-VM values (DHCP
+    # interfaces, no HA sync), with this instance's computer name as hostname.
+    # No CARP/pfsync/XMLRPC: the internal LB and the inbound DNAT + LAN SNAT keep
+    # flows symmetric, and opnazure-configsync.sh keeps the configs in step.
+    [ -n "$ELB_VIP" ] || die "VMSS requires ELBVip."
+    VMSS_XML=config-active-active-secondary.xml
+    fetch_or_die "${OPN_CONFIG_URI}${VMSS_XML}"
+    sed -i "" "s/yyy.yyy.yyy.yyy/${TRUSTED_GW}/" "$VMSS_XML"
+    sed -i "" "s_zzz.zzz.zzz.zzz_${WINDOWS_VM_SUBNET}_" "$VMSS_XML"
+    sed -i "" "s/www.www.www.www/${ELB_VIP}/" "$VMSS_XML"
+    sed -i "" "s/<hostname>OPNsense<\/hostname>/<hostname>$(hostname -s)<\/hostname>/" "$VMSS_XML"
+    replace_password_hash "$VMSS_XML" "$OPN_HASH"
+    apply_inbound_dnat "$VMSS_XML"
+    check_placeholders "$VMSS_XML"
+    cp "$VMSS_XML" /usr/local/etc/config.xml || die "Failed to install config.xml"
 
 elif [ "$ROLE" = "TwoNics" ]; then
     fetch_or_die "${OPN_CONFIG_URI}config.xml"
@@ -513,6 +541,26 @@ done
 ifconfig bridge0 up
 EOL
     chmod +x /usr/local/etc/rc.syshook.d/start/25-glb-vxlan
+fi
+
+# ── Scale-set config sync (VMSS role, ConfigSyncURL / argument 16) ───────────
+# opnazure-configsync.sh runs as a daemon from a start hook: it seeds the blob
+# from the first instance, pulls the shared config on every other one and
+# uploads changes saved on any instance (see the script's header).
+if [ "$ROLE" = "VMSS" ] && [ -n "$CONFIG_SYNC_URL" ]; then
+    log "Installing the scale-set config sync..."
+    fetch_or_die "${OPN_SCRIPT_URI}opnazure-configsync.sh"
+    command -v curl >/dev/null 2>&1 || pkg install -y curl || die "Failed to install curl."
+    mkdir -p /usr/local/opnazure /usr/local/etc/opnazure
+    install -m 0755 opnazure-configsync.sh /usr/local/opnazure/configsync.sh
+    ( umask 077; printf 'CONFIG_CONTAINER_URL="%s"\n' "$CONFIG_SYNC_URL" > /usr/local/etc/opnazure/configsync.conf )
+    cat > /usr/local/etc/rc.syshook.d/start/90-opnazure-configsync <<'EOL'
+#!/bin/sh
+# Scale-set config sync (opnazure): log in /var/log/opnazure-configsync.log
+daemon -r -P /var/run/opnazure-configsync.pid -o /var/log/opnazure-configsync.log \
+    /bin/sh /usr/local/opnazure/configsync.sh loop
+EOL
+    chmod +x /usr/local/etc/rc.syshook.d/start/90-opnazure-configsync
 fi
 
 # ── WebGUI Certificate Renewal ────────────────────────────────────────────────

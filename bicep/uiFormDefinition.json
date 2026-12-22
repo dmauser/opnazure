@@ -447,6 +447,54 @@
               "visible": true
             },
             {
+              "name": "scaleSet",
+              "type": "Microsoft.Common.Section",
+              "label": "Scale set",
+              "visible": "[equals(steps('basics').scenario.scenarioOption,'Active-Active')]",
+              "elements": [
+                {
+                  "name": "UseScaleSet",
+                  "type": "Microsoft.Common.CheckBox",
+                  "label": "Deploy as a scale set",
+                  "defaultValue": false,
+                  "toolTip": "Deploys the firewalls as a Flexible virtual machine scale set of identical instances instead of the Primary/Secondary pair. No CARP, pfsync or HA sync: the internal load balancer keeps internal flows symmetric, the inbound DNAT example (Networking) keeps inbound flows symmetric, and every instance keeps its configuration in step through a blob in a storage account the template creates.",
+                  "constraints": {},
+                  "visible": true
+                },
+                {
+                  "name": "ScaleSetInstanceCount",
+                  "type": "Microsoft.Common.Slider",
+                  "label": "Instances",
+                  "min": 1,
+                  "max": 100,
+                  "defaultValue": 2,
+                  "showStepMarkers": false,
+                  "toolTip": "Number of OPNsense instances. To scale later, redeploy with another count: each new instance installs OPNsense on first boot (about 10 minutes) and then takes the shared configuration.",
+                  "constraints": {
+                    "required": true
+                  },
+                  "visible": "[steps('firewall').scaleSet.UseScaleSet]"
+                }
+              ]
+            },
+            {
+              "name": "scaleSetInfoSection",
+              "type": "Microsoft.Common.Section",
+              "label": "",
+              "visible": "[and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('firewall').scaleSet.UseScaleSet)]",
+              "elements": [
+                {
+                  "name": "scaleSetInfo",
+                  "type": "Microsoft.Common.InfoBox",
+                  "visible": true,
+                  "options": {
+                    "icon": "Info",
+                    "text": "Scale set: the WebGUI of each instance is at https://<public IP>:50443 and up (one port per instance; the inbound NAT rule's Port mapping shows which is which). Change the configuration on one instance at a time: it reaches the others within about a minute. With availability zones, Azure spreads the instances over zones 1-3."
+                  }
+                }
+              ]
+            },
+            {
               "name": "availability",
               "type": "Microsoft.Common.Section",
               "label": "Availability and cost",
@@ -483,7 +531,7 @@
                     ],
                     "required": true
                   },
-                  "visible": "[steps('firewall').availability.UseAvailabilityZones]"
+                  "visible": "[and(steps('firewall').availability.UseAvailabilityZones,not(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('firewall').scaleSet.UseScaleSet)))]"
                 },
                 {
                   "name": "SecondaryZone",
@@ -508,7 +556,7 @@
                     ],
                     "required": true
                   },
-                  "visible": "[and(steps('firewall').availability.UseAvailabilityZones,not(equals(steps('basics').scenario.scenarioOption,'TwoNics')))]"
+                  "visible": "[and(steps('firewall').availability.UseAvailabilityZones,not(equals(steps('basics').scenario.scenarioOption,'TwoNics')),not(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('firewall').scaleSet.UseScaleSet)))]"
                 },
                 {
                   "name": "zoneCapacityInfo",
@@ -1201,6 +1249,8 @@
         "OpnSensePassword": "[if(empty(steps('firewall').opnsense.OpnSensePassword),'opnsense',steps('firewall').opnsense.OpnSensePassword)]",
         "ManagementSourceIP": "[steps('networking').publicAccess.ManagementSourceIP]",
         "InboundDNATTargetIP": "[if(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('networking').publicAccess.InboundDNATTargetIP,'')]",
+        "UseScaleSet": "[and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('firewall').scaleSet.UseScaleSet)]",
+        "ScaleSetInstanceCount": "[if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('firewall').scaleSet.UseScaleSet),steps('firewall').scaleSet.ScaleSetInstanceCount,2)]",
         "DeployWindows": "[and(steps('addons').windows.DeployWindows,not(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer')))]",
         "UseAvailabilityZones": "[steps('firewall').availability.UseAvailabilityZones]",
         "PrimaryZone": "[if(steps('firewall').availability.UseAvailabilityZones, steps('firewall').availability.PrimaryZone, '1')]",
