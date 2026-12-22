@@ -273,7 +273,7 @@ check_placeholders() {
 apply_inbound_dnat() {
     if [ -n "$INBOUND_DNAT_TARGET" ]; then
         sed -i "" "s/ddd\.ddd\.ddd\.ddd/${INBOUND_DNAT_TARGET}/g" "$1"
-        log "Inbound DNAT example: external LB TCP 3389 -> ${INBOUND_DNAT_TARGET}:3389, SNAT to the LAN address."
+        log "Inbound DNAT example: external LB TCP 3389 -> ${INBOUND_DNAT_TARGET}:3389 (tagged INBOUND_DNAT: SNAT to the LAN address)."
     else
         sed -i "" '/INBOUND-DNAT-EXAMPLE-BEGIN/,/INBOUND-DNAT-EXAMPLE-END/d' "$1"
     fi
@@ -325,6 +325,23 @@ elif [ "$ROLE" = "VMSS" ]; then
     apply_inbound_dnat "$VMSS_XML"
     check_placeholders "$VMSS_XML"
     cp "$VMSS_XML" /usr/local/etc/config.xml || die "Failed to install config.xml"
+    # A new instance of a running scale set boots with the shared config, so it
+    # never takes traffic with the template's rules: when the blob already holds
+    # a config (every deployment after the first instance's first sync), use it.
+    if [ -n "$CONFIG_SYNC_URL" ]; then
+        _blob="${CONFIG_SYNC_URL%%\?*}/config.xml?${CONFIG_SYNC_URL#*\?}"
+        if fetch -q -T 60 -o shared-config.xml "$_blob" 2>/dev/null \
+            && grep -q '<opnsense>' shared-config.xml && grep -q '</opnsense>' shared-config.xml; then
+            awk -v h="$(hostname -s)" '
+                !done && /<hostname>/ { sub(/<hostname>[^<]*<\/hostname>/, "<hostname>" h "</hostname>"); done = 1 }
+                { print }
+            ' shared-config.xml > /usr/local/etc/config.xml || die "Failed to install the shared config."
+            log "Using the scale set's shared config from the config sync blob."
+        else
+            log "No shared config in the config sync blob yet: using the template; config sync seeds or pulls it after boot."
+        fi
+        rm -f shared-config.xml
+    fi
 
 elif [ "$ROLE" = "TwoNics" ]; then
     fetch_or_die "${OPN_CONFIG_URI}config.xml"

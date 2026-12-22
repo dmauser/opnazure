@@ -987,7 +987,7 @@
             <description>NAT Windows-VM-Subnet</description>
             <audit/>
           </rule>
-          <!-- INBOUND-DNAT-EXAMPLE-BEGIN: SNAT only the traffic the DNAT rule tagged, so its reply returns to this firewall -->
+          <!-- Inbound DNAT symmetry: SNAT everything a port forward tagged INBOUND_DNAT to this firewall's LAN address, so the reply returns through it -->
           <rule uuid="4bc4740c-cb07-4ef3-a4ad-0196da86b782">
             <enabled>1</enabled>
             <nonat>0</nonat>
@@ -995,13 +995,13 @@
             <sequence>31</sequence>
             <interface>lan</interface>
             <ipprotocol>inet</ipprotocol>
-            <protocol>tcp</protocol>
+            <protocol>any</protocol>
             <source_net>any</source_net>
             <source_not>0</source_not>
             <source_port/>
-            <destination_net>ddd.ddd.ddd.ddd</destination_net>
+            <destination_net>any</destination_net>
             <destination_not>0</destination_not>
-            <destination_port>3389</destination_port>
+            <destination_port/>
             <target>lanip</target>
             <target_port/>
             <poolopts/>
@@ -1012,10 +1012,9 @@
             <tag/>
             <tagged>INBOUND_DNAT</tagged>
             <endpoint-independent>0</endpoint-independent>
-            <description>Example inbound DNAT: SNAT to the LAN address for flow symmetry</description>
+            <description>Inbound DNAT: SNAT traffic tagged INBOUND_DNAT to the LAN address for flow symmetry</description>
             <audit/>
           </rule>
-          <!-- INBOUND-DNAT-EXAMPLE-END -->
         </snatrules>
         <npt/>
         <onetoone/>
@@ -1147,7 +1146,7 @@
       <type>single</type>
       <subnet_bits>32</subnet_bits>
       <mode>ipalias</mode>
-      <interface>wan</interface>
+      <interface>lo0</interface>
       <descr>ELB-IP</descr>
       <subnet>www.www.www.www</subnet>
     </vip>
