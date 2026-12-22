@@ -456,9 +456,69 @@
                   "type": "Microsoft.Common.CheckBox",
                   "label": "Availability zones",
                   "defaultValue": false,
-                  "toolTip": "TwoNics: zone 1. Active-Active and Gateway Load Balancer: Primary in zone 1, Secondary in zone 2, so one zone failure leaves one firewall running. The OPNsense public IP is made zone-redundant. The region and the VM size must support availability zones. Regions with zones: https://learn.microsoft.com/azure/reliability/availability-zones-region-support",
+                  "toolTip": "Places the firewalls in availability zones you pick below (Active-Active and Gateway Load Balancer: one per zone, so one zone failure leaves one firewall running). The OPNsense public IP is made zone-redundant. The region and the VM size must support availability zones. Regions with zones: https://learn.microsoft.com/azure/reliability/availability-zones-region-support",
                   "constraints": {},
                   "visible": true
+                },
+                {
+                  "name": "PrimaryZone",
+                  "type": "Microsoft.Common.DropDown",
+                  "label": "Zone (firewall, or Primary)",
+                  "defaultValue": "Zone 1",
+                  "toolTip": "Availability zone of the TwoNics firewall, or of the Primary in Active-Active and Gateway Load Balancer.",
+                  "constraints": {
+                    "allowedValues": [
+                      {
+                        "label": "Zone 1",
+                        "value": "1"
+                      },
+                      {
+                        "label": "Zone 2",
+                        "value": "2"
+                      },
+                      {
+                        "label": "Zone 3",
+                        "value": "3"
+                      }
+                    ],
+                    "required": true
+                  },
+                  "visible": "[steps('firewall').availability.UseAvailabilityZones]"
+                },
+                {
+                  "name": "SecondaryZone",
+                  "type": "Microsoft.Common.DropDown",
+                  "label": "Zone (Secondary)",
+                  "defaultValue": "Zone 2",
+                  "toolTip": "Availability zone of the Secondary. Pick a different zone from the Primary, so one zone failure leaves one firewall running.",
+                  "constraints": {
+                    "allowedValues": [
+                      {
+                        "label": "Zone 1",
+                        "value": "1"
+                      },
+                      {
+                        "label": "Zone 2",
+                        "value": "2"
+                      },
+                      {
+                        "label": "Zone 3",
+                        "value": "3"
+                      }
+                    ],
+                    "required": true
+                  },
+                  "visible": "[and(steps('firewall').availability.UseAvailabilityZones,not(equals(steps('basics').scenario.scenarioOption,'TwoNics')))]"
+                },
+                {
+                  "name": "zoneCapacityInfo",
+                  "type": "Microsoft.Common.InfoBox",
+                  "visible": "[steps('firewall').availability.UseAvailabilityZones]",
+                  "options": {
+                    "icon": "Info",
+                    "text": "If the deployment fails with ZonalAllocationFailed, Azure has no capacity for this VM size in that zone right now. Redeploy with another zone (the error message names the zones that have capacity), a similar size, or Availability zones turned off, which lets Azure place the VMs anywhere in the region.",
+                    "uri": "https://aka.ms/allocation-guidance"
+                  }
                 },
                 {
                   "name": "UseSpotInstances",
@@ -1146,6 +1206,8 @@
         "ManagementSourceIP": "[steps('networking').publicAccess.ManagementSourceIP]",
         "DeployWindows": "[and(steps('addons').windows.DeployWindows,not(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer')))]",
         "UseAvailabilityZones": "[steps('firewall').availability.UseAvailabilityZones]",
+        "PrimaryZone": "[if(steps('firewall').availability.UseAvailabilityZones, steps('firewall').availability.PrimaryZone, '1')]",
+        "SecondaryZone": "[if(and(steps('firewall').availability.UseAvailabilityZones, not(equals(steps('basics').scenario.scenarioOption, 'TwoNics'))), steps('firewall').availability.SecondaryZone, '2')]",
         "UseSpotInstances": "[steps('firewall').availability.UseSpotInstances]",
         "DeployGLBTestApp": "[and(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('addons').glbTestApp.DeployGLBTestApp)]",
         "GLBTestAppVnetAddress": "[if(and(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('addons').glbTestApp.DeployGLBTestApp),steps('addons').glbTestApp.GLBTestAppVnetAddress,'10.100.0.0/16')]",
