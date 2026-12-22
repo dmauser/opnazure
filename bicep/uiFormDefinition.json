@@ -676,7 +676,7 @@
                   "label": "Windows 11 management VM",
                   "constraints": {},
                   "visible": true,
-                  "toolTip": "Windows 11 VM (Standard_B4ms) in its own subnet, with a route table sending all traffic through the firewall. RDP is allowed only from the management source IP set in the Networking step."
+                  "toolTip": "Windows 11 VM (Standard_B4ms) in its own subnet, with a route table sending all traffic through the firewall. RDP to its public IP works only from the management source IP set in the Networking step: with * it does not work (use Azure Bastion). With an existing VNet the route table is attached to the subnet you pick."
                 },
                 {
                   "name": "WinUsername",
@@ -1095,7 +1095,7 @@
                   "visible": true,
                   "options": {
                     "icon": "Warning",
-                    "text": "With * the WebGUI and SSH are open to the whole internet. Enter your public IP (for example 203.0.113.10/32) to allow only it."
+                    "text": "[concat('With * the WebGUI and SSH are open to the whole internet. Enter your public IP (for example 203.0.113.10/32) to allow only it.',if(and(steps('addons').windows.DeployWindows,not(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'))),' With * RDP to the Windows VM does not work either: its subnet sends all traffic to the firewall, so only traffic to the management source IP is routed straight to the internet.',''))]"
                   }
                 }
               ]

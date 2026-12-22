@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - **Active-Active: outbound internet from subnets behind the firewalls could fail on one firewall.** When the external load balancer's public IP came first on the untrusted NIC (it depends on the boot order), outbound NAT used it as source, and Azure drops those packets. The public IP is now a virtual IP on the loopback interface. Existing deployments: on the Primary, in **Interfaces › Virtual IPs › Settings**, set the `ELB-IP` entry's interface to *Loopback* and apply, sync to the Secondary (*System › High Availability › Status › Synchronize*), then reboot the firewalls one at a time: the address stays on the untrusted NIC until a reboot.
+- **Windows management VM routing.** The route table `<VM name>-WinVM-RouteTable` was created but never attached to the Windows subnet, so the VM reached the internet through its own public IP instead of the firewall. It is now attached, in a new and in an existing VNet. See [Windows management VM](README.md#windows-management-vm).
+  - **Existing VNet:** the deployment now changes `existingWindowsSubnet`: it attaches the route table and keeps the subnet's other settings. A subnet that already has a route table keeps it (output `windowsVmRouting`).
+  - **RDP:** with `ManagementSourceIP` set, a route sends traffic to it straight to the internet so RDP to the VM's public IP keeps working. With the default `*`, RDP to the public IP no longer works (the replies would go through the firewall): set `ManagementSourceIP`, or use Azure Bastion.
 
 ## [2026.12] - 2026-12-22
 
