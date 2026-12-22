@@ -102,7 +102,7 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
 
 | | TwoNics | Active-Active | GatewayLoadBalancer |
 |---|---|---|---|
-| **Firewalls** | 1 | 2 (Primary and Secondary) with CARP, pfsync and XMLRPC config sync | 2 (Primary and Secondary) with XMLRPC config sync |
+| **Firewalls** | 1 | 2 (Primary and Secondary) with CARP, pfsync and XMLRPC config sync, or a [scale set](#scale-set) of 1-100 identical instances with config sync through Azure Storage | 2 (Primary and Secondary) with XMLRPC config sync |
 | **Load balancers** | none | Standard external load balancer (public IP) and internal HA-ports load balancer | Standard external load balancer (management NAT and outbound SNAT only) and a Gateway load balancer in the trusted subnet |
 | **WebGUI** | `https://<public IP>` | Primary `https://<public IP>:50443`, Secondary `https://<public IP>:50444` | Same as Active-Active |
 | **Next hop for your UDRs** | Trusted NIC of the firewall | Internal load balancer frontend IP | none: chain your Standard load balancer frontend (or VM public IP) to `gatewayLoadBalancerFrontendId` |
@@ -151,6 +151,14 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
 - With `ManagementSourceIP` set, the Windows VM's NSG only allows RDP from that IP; the DNAT traffic arrives from a firewall's trusted IP, so allow the trusted subnet too.
 - **Static route** to `InboundDNATTargetIP`/32 through the trusted subnet gateway (`LAN_GW`). Without it the firewall sends the forwarded traffic out its untrusted NIC (its default route), the Azure network still delivers it, but the LAN Source NAT rule never applies.
 - To publish other services, copy both rules in **Firewall › NAT › Destination NAT** and **Source NAT**, add a route to the server's subnet in **System › Routes › Configuration** unless one exists, and add a floating-IP rule for the port on the external load balancer.
+
+<a id="scale-set"></a>**Active-Active as a scale set (optional, `UseScaleSet`):** instead of the Primary/Secondary pair, the firewalls are a [Flexible virtual machine scale set](https://learn.microsoft.com/azure/virtual-machine-scale-sets/virtual-machine-scale-sets-orchestration-modes) of `ScaleSetInstanceCount` identical instances (default 2) behind the same two load balancers.
+
+- **No CARP, pfsync or HA sync**: those pair one firewall with one peer. Flows stay symmetric without shared state: the internal load balancer sends both directions of an internal flow to the same instance, and for inbound internet traffic the [inbound DNAT](#inbound-dnat) SNATs to the instance's own trusted address. Publish services with that pattern (DNAT plus LAN SNAT): plain floating-IP forwarding without SNAT breaks when the internal LB hashes the reply to another instance.
+- **Config sync** through Azure Storage: the template creates a storage account (`opncfg…`, blob versioning on) with a private container `opnsense-config`. Each instance gets a SAS token for that container (read, create, write; `ConfigSyncSasExpiry`, default 5 years) and runs `/usr/local/opnazure/configsync.sh`. The first instance uploads its config as `config.xml`, every later one (including instances added by scaling out) downloads it, and a change saved on any instance is uploaded and applied on the others within about a minute. Only the system hostname stays per instance. Make changes on **one instance at a time**: when two instances upload at once, the later one's change is dropped. To roll back, promote an earlier blob version in the portal; the instances apply it at the next check. Log: `/var/log/opnazure-configsync.log`; state: `sh /usr/local/opnazure/configsync.sh status`.
+- **WebGUI:** an inbound NAT rule V2 maps one port per instance from `https://<public IP>:50443` (50443-50542, so at most 100 instances). The rule's *Port mapping* in the portal, or `az network lb inbound-nat-rule show`, shows which port is which instance.
+- **Scaling:** redeploy with another `ScaleSetInstanceCount` (or `az vmss scale`). A new instance installs OPNsense on first boot (about 10 minutes, like the VMs) and then pulls the shared config; it gets traffic once its health probe answers. Scaling in removes instances without affecting the others' flows.
+- With `UseAvailabilityZones`, Azure spreads the instances over zones 1-3 (`PrimaryZone`/`SecondaryZone` are ignored).
 
 **GatewayLoadBalancer details:** the [Gateway Load Balancer](https://learn.microsoft.com/azure/load-balancer/gateway-overview) sends every packet for a chained frontend through one of the firewalls in VXLAN, and the firewall sends it back to the Gateway LB, which delivers it. Inbound and return traffic of a flow use the same firewall.
 
@@ -234,7 +242,7 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | Parameter | Default | Description |
 |---|---|---|
 | `scenarioOption` | `TwoNics` | `TwoNics`, `Active-Active` or `GatewayLoadBalancer` |
-| `virtualMachineName` | *(required)* | Firewall VM name. Active-Active and GatewayLoadBalancer append `-Primary` and `-Secondary` |
+| `virtualMachineName` | *(required)* | Firewall VM name. Active-Active and GatewayLoadBalancer append `-Primary` and `-Secondary`; a scale set is `<name>-VMSS`, its instances `<name>-VMSS_<id>` |
 | `virtualMachineSize` | `Standard_B2s` | Any x64 size with Generation 2 support and 2 NICs (every current x64 size qualifies); the portal hides ARM64 and Generation 1-only sizes. B-series for labs, D-series (for example `Standard_D2as_v5`, `Standard_D4as_v5`) for steady throughput. See [Sizing, zones and Spot](#sizing-zones-and-spot) |
 | `UseAvailabilityZones` | `false` | Put the OPNsense VMs in [availability zones](#sizing-zones-and-spot): TwoNics zone 1; HA pairs Primary zone 1, Secondary zone 2. The OPNsense public IP becomes zone-redundant |
 | `OsDiskType` | `Premium_LRS` | OPNsense OS disk: `Premium_LRS`, `StandardSSD_LRS` or `Standard_LRS`. Premium needs a size with premium storage (an `s` in the name) |
@@ -245,6 +253,9 @@ The most important parameters of [`bicep/main.bicep`](bicep/main.bicep):
 | `UseSpotInstances` | `false` | Deploy the OPNsense VMs as [Azure Spot VMs](#sizing-zones-and-spot) (labs and tests only: they can be evicted). A B-series size is replaced by `Standard_D2as_v5` |
 | `OpnSensePassword` | `opnsense` | Root password for the WebGUI and SSH (8–72 characters). In Active-Active and GatewayLoadBalancer it is also the HA sync password, and the [GLB test VM](#glb-test-app)'s `azureuser` password when it has 3 of lowercase, uppercase, digit and special character. Secure: not recorded in the deployment's parameters |
 | `ManagementSourceIP` | `*` | Public IP or CIDR allowed to reach the WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the Windows VM. `*` allows any source. If you publish your own service on TCP 443 or 22 through the firewall, keep `*` or add an NSG rule for it |
+| `UseScaleSet` | `false` | Active-Active only: deploy the firewalls as a Flexible scale set with config sync instead of the Primary/Secondary pair. See [scale set](#scale-set) |
+| `ScaleSetInstanceCount` | `2` | `UseScaleSet` only: number of instances (1-100) |
+| `ConfigSyncSasExpiry` | 5 years from the deployment | `UseScaleSet` only: expiry of the instances' SAS token for the config-sync blob (ISO 8601). Redeploy before it expires |
 | `InboundDNATTargetIP` | | Active-Active only: private IP of a server behind the firewalls for the example [inbound DNAT](#inbound-dnat) of the external LB's TCP 3389, SNATed to the firewall's trusted address for flow symmetry. Empty = no DNAT rule |
 | `OpnVersion` | `26.7` | OPNsense series to install. Must be 26.7 or later ([why](#known-limitations)) |
 | `AcceptFreeBSDTerms` | `true` | Accept the FreeBSD image terms during deployment (needs subscription-scope rights) |

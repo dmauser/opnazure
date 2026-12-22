@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - **Inbound DNAT example with flow symmetry** (Active-Active, `InboundDNATTargetIP`; portal: *Inbound DNAT example target* under Networking). Each firewall forwards the external load balancer's TCP 3389 rule to the given server and SNATs that traffic to its own trusted address, so replies return to the firewall that took the flow without relying on pfsync. Traffic through the internal load balancer is not SNATed. See [Inbound DNAT](README.md#inbound-dnat).
+- **Active-Active as a scale set** (`UseScaleSet`, `ScaleSetInstanceCount`; portal: *Deploy as a scale set* under Firewall). The firewalls become a Flexible virtual machine scale set of 1-100 identical instances behind the same load balancers, with no CARP/pfsync; a storage account the template creates keeps their configuration in step (a change saved on one instance reaches the others within about a minute, and new instances take the shared configuration). WebGUI on `https://<public IP>:50443` and up, one port per instance. See [scale set](README.md#scale-set).
+- Deployment Checker: scenario `Active-Active-ScaleSet`.
 
 ## [2026.12] - 2026-12-22
 
