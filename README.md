@@ -155,6 +155,7 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
   GLB=$(az deployment group show -g opnsense-rg -n main --query properties.outputs.gatewayLoadBalancerFrontendId.value -o tsv)
   az network lb frontend-ip update -g <consumer rg> --lb-name <consumer Standard LB> -n <frontend> --gateway-lb "$GLB"
   ```
+- **Outbound from your application.** A VM behind a Standard public load balancer and without a public IP has no internet access unless that load balancer has an outbound rule (or SNAT on its load balancing rule) on the frontend chained to the Gateway LB. With one, outbound traffic leaves through the chained frontend and is inspected too: it arrives on **glbint**, so OPNsense needs a glbint pass rule for it, as inbound needs glbext. The [test app](#glb-test-app) includes such an outbound rule.
 
 <a id="glb-test-app"></a>**GatewayLoadBalancer test app** (`DeployGLBTestApp`, on by default; the portal checkbox *Deploy a test application chained to the Gateway Load Balancer*): a ready-made consumer that shows traffic passing through the firewalls.
 
