@@ -984,14 +984,14 @@
               "label": "Public access",
               "elements": [
                 {
-                  "name": "publicIpTwoNics",
+                  "name": "publicIp",
                   "type": "Microsoft.Network.PublicIpAddressCombo",
                   "label": {
                     "publicIpAddress": "Public IP address",
                     "domainNameLabel": "DNS name"
                   },
                   "toolTip": {
-                    "publicIpAddress": "Create a new Standard public IP, or pick an existing Standard static public IP that is not in use. None: the firewall has no public IP after deployment (next section: a temporary IP for the setup, or your own outbound access).",
+                    "publicIpAddress": "Create a new Standard public IP, or pick an existing Standard static public IP that is not in use. None (TwoNics only): the firewall has no public IP after deployment (next section: a temporary IP for the setup, or your own outbound access). Active-Active and Gateway Load Balancer need one: with None, a new one is created.",
                     "domainNameLabel": ""
                   },
                   "defaultValue": {
@@ -1007,33 +1007,16 @@
                     "hideDomainNameLabel": true,
                     "hideExisting": false
                   },
-                  "visible": "[equals(steps('basics').scenario.scenarioOption,'TwoNics')]"
+                  "visible": true
                 },
                 {
-                  "name": "publicIpHA",
-                  "type": "Microsoft.Network.PublicIpAddressCombo",
-                  "label": {
-                    "publicIpAddress": "Public IP address",
-                    "domainNameLabel": "DNS name"
-                  },
-                  "toolTip": {
-                    "publicIpAddress": "Create a new Standard public IP, or pick an existing Standard static public IP that is not in use.",
-                    "domainNameLabel": ""
-                  },
-                  "defaultValue": {
-                    "publicIpAddressName": "[concat(steps('firewall').vm.vmName, '-PublicIP')]"
-                  },
-                  "constraints": {
-                    "required": {
-                      "domainNameLabel": false
-                    }
-                  },
+                  "name": "publicIpNoneHA",
+                  "type": "Microsoft.Common.InfoBox",
+                  "visible": "[and(not(equals(steps('basics').scenario.scenarioOption,'TwoNics')),equals(steps('networking').publicAccess.publicIp.newOrExistingOrNone,'none'))]",
                   "options": {
-                    "hideNone": true,
-                    "hideDomainNameLabel": true,
-                    "hideExisting": false
-                  },
-                  "visible": "[not(equals(steps('basics').scenario.scenarioOption,'TwoNics'))]"
+                    "icon": "Warning",
+                    "text": "Active-Active and Gateway Load Balancer need a public IP for management: with None, a new Standard public IP named <firewall name>-PublicIP is created."
+                  }
                 },
                 {
                   "name": "ManagementSourceIP",
@@ -1055,7 +1038,7 @@
               "name": "setupAccess",
               "type": "Microsoft.Common.Section",
               "label": "Internet access during setup",
-              "visible": "[and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),equals(steps('networking').publicAccess.publicIpTwoNics.newOrExistingOrNone,'none'))]",
+              "visible": "[and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),equals(steps('networking').publicAccess.publicIp.newOrExistingOrNone,'none'))]",
               "elements": [
                 {
                   "name": "setupOutbound",
@@ -1219,9 +1202,9 @@
         "virtualNetworkName": "[if(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('networking').vnet.vnetGatewayLoadBalancer.name,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetActiveActiveWindows.name,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),not(steps('addons').windows.DeployWindows)),steps('networking').vnet.vnetActiveActivenoWindows.name,if(and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetTwoNicsWindows.name,steps('networking').vnet.vnetTwoNicsnoWindows.name))))]",
         "OsDiskType": "[steps('firewall').vm.OsDiskType]",
         "EnableAcceleratedNetworking": "[steps('firewall').vm.EnableAcceleratedNetworking]",
-        "PublicIPOption": "[if(and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),equals(steps('networking').publicAccess.publicIpTwoNics.newOrExistingOrNone,'none')),steps('networking').setupAccess.setupOutbound,if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).newOrExistingOrNone)]",
-        "PublicIPName": "[if(equals(if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).newOrExistingOrNone,'new'),if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).name,'')]",
-        "existingPublicIPId": "[if(equals(if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).newOrExistingOrNone,'existing'),concat('/subscriptions/',steps('basics').resourceScope.subscription.subscriptionId,'/resourceGroups/',if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).resourceGroup,'/providers/Microsoft.Network/publicIPAddresses/',if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).name),'')]",
+        "PublicIPOption": "[if(equals(steps('networking').publicAccess.publicIp.newOrExistingOrNone,'none'),if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').setupAccess.setupOutbound,'new'),steps('networking').publicAccess.publicIp.newOrExistingOrNone)]",
+        "PublicIPName": "[if(equals(steps('networking').publicAccess.publicIp.newOrExistingOrNone,'new'),steps('networking').publicAccess.publicIp.name,'')]",
+        "existingPublicIPId": "[if(equals(steps('networking').publicAccess.publicIp.newOrExistingOrNone,'existing'),concat('/subscriptions/',steps('basics').resourceScope.subscription.subscriptionId,'/resourceGroups/',steps('networking').publicAccess.publicIp.resourceGroup,'/providers/Microsoft.Network/publicIPAddresses/',steps('networking').publicAccess.publicIp.name),'')]",
         "TagsByResource": "[steps('tagsStep').tags]"
       },
       "kind": "ResourceGroup",
