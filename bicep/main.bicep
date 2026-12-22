@@ -10,8 +10,24 @@ param scenarioOption string = 'TwoNics'
 @sys.description('VM size, please choose a size which allow 2 NICs.')
 param virtualMachineSize string = 'Standard_B2s'
 
-@sys.description('Place the OPNsense VMs in availability zones: TwoNics in zone 1; Active-Active and GatewayLoadBalancer Primary in zone 1 and Secondary in zone 2. The OPNsense public IP is made zone-redundant. The region and VM size must support availability zones. The load balancers are zone-redundant either way.')
+@sys.description('Place the OPNsense VMs in availability zones: PrimaryZone for TwoNics and the Primary, SecondaryZone for the Secondary (defaults 1 and 2). The OPNsense public IP is made zone-redundant. The region and VM size must support availability zones. The load balancers are zone-redundant either way.')
 param UseAvailabilityZones bool = false
+
+@sys.description('With UseAvailabilityZones: zone of the TwoNics firewall, or of the Primary in Active-Active and GatewayLoadBalancer.')
+@allowed([
+  '1'
+  '2'
+  '3'
+])
+param PrimaryZone string = '1'
+
+@sys.description('With UseAvailabilityZones: zone of the Secondary in Active-Active and GatewayLoadBalancer.')
+@allowed([
+  '1'
+  '2'
+  '3'
+])
+param SecondaryZone string = '2'
 
 @sys.description('OS disk type of the OPNsense VMs. Premium_LRS (default) needs a size with premium storage support (an "s" in the name, for example Standard_B2s or Standard_D2as_v5).')
 @allowed([
@@ -764,7 +780,7 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(isHAPair){
     untrustedSubnetId: untrustedSubnet.id
     virtualMachineName: VMOPNsenseSecondaryName
     virtualMachineSize: firewallVmSize
-    zone: UseAvailabilityZones ? '2' : ''
+    zone: UseAvailabilityZones ? SecondaryZone : ''
     useSpot: UseSpotInstances
     nsgId: nsgopnsense.outputs.nsgID
     ExternalLoadBalancerBackendAddressPoolId: isHAPair ? elb!.outputs.backendAddressPools[0].id : ''
@@ -815,7 +831,7 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(isHAPair){
     untrustedSubnetId: untrustedSubnet.id
     virtualMachineName: VMOPNsensePrimaryName
     virtualMachineSize: firewallVmSize
-    zone: UseAvailabilityZones ? '1' : ''
+    zone: UseAvailabilityZones ? PrimaryZone : ''
     useSpot: UseSpotInstances
     nsgId: nsgopnsense.outputs.nsgID
     ExternalLoadBalancerBackendAddressPoolId: isHAPair ? elb!.outputs.backendAddressPools[0].id : ''
@@ -859,7 +875,7 @@ module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNi
     untrustedSubnetId: untrustedSubnet.id
     virtualMachineName: virtualMachineName
     virtualMachineSize: firewallVmSize
-    zone: UseAvailabilityZones ? '1' : ''
+    zone: UseAvailabilityZones ? PrimaryZone : ''
     useSpot: UseSpotInstances
     publicIPId: fwPublicIPId
     nsgId: nsgopnsense.outputs.nsgID
