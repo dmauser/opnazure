@@ -86,11 +86,17 @@ param OpnScriptURI string = 'https://raw.githubusercontent.com/dmauser/opnazure/
 @sys.description('Shell Script to be executed')
 param ShellScriptName string = 'configureopnsense.sh'
 
+@sys.description('Optional base URI (ending in /) to fetch the OPNsense config XML templates from (config.xml, config-active-active-primary.xml, ...) instead of OpnScriptURI. Lets a lab ship its own config while using this template\'s script. Empty (default) = OpnScriptURI.')
+param OpnConfigURI string = ''
+
 @sys.description('OPNsense series to install (26.7 or later). The template uses the FreeBSD 15.1 image, and opnsense-bootstrap only installs a series built on the same FreeBSD major version.')
 param OpnVersion string = '26.7'
 
 @sys.description('Azure WALinux agent Version')
 param WALinuxVersion string = '2.15.0.1'
+
+@sys.description('Set up Azure Run Command on the firewalls, so az vm run-command (and the portal\'s Run command blade) can run shell commands as root through the VM agent. It enables FreeBSD\'s Linux binary compatibility (linux64 kernel module and linprocfs mounts), because the RunCommandLinux extension is a Linux program, and adds two small GNU-compatible wrappers (date, readlink) to the agent\'s PATH. The VM agent runs either way. Set to false to keep the Linux compatibility layer off the firewall.')
+param EnableRunCommand bool = true
 
 @sys.description('OPNsense admin (root) password. Passed securely to the VM and hashed with bcrypt before injection into config.xml. Default: opnsense')
 @secure()
@@ -225,7 +231,7 @@ var winvmpublicipName = '${winvmName}-PublicIP'
 // Accept the FreeBSD marketplace terms (subscription scope): read the current
 // agreement, then send it back with accepted = true.
 module freebsdTermsRead 'modules/marketplace/terms-read.bicep' = if (AcceptFreeBSDTerms) {
-  name: 'freebsd-terms-read-${uniqueString(resourceGroup().id)}'
+  name: 'freebsd-terms-read-${uniqueString(resourceGroup().id, virtualMachineName)}'
   scope: subscription()
   params: {
     publisher: freebsdImage.publisher
@@ -235,7 +241,7 @@ module freebsdTermsRead 'modules/marketplace/terms-read.bicep' = if (AcceptFreeB
 }
 
 module freebsdTermsAccept 'modules/marketplace/terms-accept.bicep' = if (AcceptFreeBSDTerms) {
-  name: 'freebsd-terms-accept-${uniqueString(resourceGroup().id)}'
+  name: 'freebsd-terms-accept-${uniqueString(resourceGroup().id, virtualMachineName)}'
   scope: subscription()
   params: {
     publisher: freebsdImage.publisher
@@ -733,8 +739,10 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(isHAPair){
     Location: Location
     ShellScriptObj: {
       OpnScriptURI: OpnScriptURI
+      OpnConfigURI: OpnConfigURI
       OpnVersion: OpnVersion
       WALinuxVersion: WALinuxVersion
+      RunCommand: EnableRunCommand ? '1' : '0'
       OpnType: isGLB ? 'GLB-Secondary' : 'Secondary'
       TrustedSubnetName: '${virtualNetworkName}/${useexistingvirtualNetwork ? existingTrustedSubnetName : trustedSubnetName}'
       WindowsSubnetName: deployWindowsVM ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
@@ -782,8 +790,10 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(isHAPair){
     Location: Location
     ShellScriptObj: {
       OpnScriptURI: OpnScriptURI
+      OpnConfigURI: OpnConfigURI
       OpnVersion: OpnVersion
       WALinuxVersion: WALinuxVersion
+      RunCommand: EnableRunCommand ? '1' : '0'
       OpnType: isGLB ? 'GLB-Primary' : 'Primary'
       TrustedSubnetName: '${virtualNetworkName}/${useexistingvirtualNetwork ? existingTrustedSubnetName : trustedSubnetName}'
       WindowsSubnetName: deployWindowsVM ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
@@ -828,8 +838,10 @@ module opnSenseTwoNics 'modules/VM/opnsense.bicep' = if(scenarioOption == 'TwoNi
     Location: Location
     ShellScriptObj: {
       OpnScriptURI: OpnScriptURI
+      OpnConfigURI: OpnConfigURI
       OpnVersion: OpnVersion
       WALinuxVersion: WALinuxVersion
+      RunCommand: EnableRunCommand ? '1' : '0'
       OpnType: 'TwoNics'
       TrustedSubnetName: '${virtualNetworkName}/${useexistingvirtualNetwork ? existingTrustedSubnetName : trustedSubnetName}'
       WindowsSubnetName: deployWindowsVM ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''

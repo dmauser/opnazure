@@ -1,7 +1,9 @@
 name: Deployment test (reusable)
 # One end-to-end deployment test: deploy one scenario into a new resource group,
 # wait for OPNsense, log in to every firewall's WebGUI with a random password,
-# check that the default password 'opnsense' is rejected, check the Gateway Load
+# check that the default password 'opnsense' is rejected, check that every
+# firewall's VM agent is Ready and (EnableRunCommand) that az vm run-command
+# returns opnsense-version, check the Gateway Load
 # Balancer and that HTTP reaches its test app (GatewayLoadBalancer), and always
 # delete the resource group.
 #
@@ -45,6 +47,10 @@ on:
         description: Value of the resource group's purpose tag
         type: string
         default: opnazure-ci-test
+      enable-run-command:
+        description: EnableRunCommand template parameter. true = also check az vm run-command on every firewall; false = only check that the VM agent is Ready.
+        type: boolean
+        default: true
 
 env:
   LOCATION: eastus
@@ -103,6 +109,15 @@ jobs:
             echo "OPN_PASSWORD=opnsense" >> "$GITHUB_ENV"
             echo "::warning::Template has no OpnSensePassword parameter; testing the default password."
           fi
+          # Older templates have no EnableRunCommand: the agent and Run Command
+          # checks below are then skipped (AGENT_CHECKS=false).
+          if grep -q "EnableRunCommand" "$TEMPLATE"; then
+            EXTRA+=(EnableRunCommand="${{ inputs.enable-run-command }}")
+            echo "AGENT_CHECKS=true" >> "$GITHUB_ENV"
+          else
+            echo "AGENT_CHECKS=false" >> "$GITHUB_ENV"
+            echo "::notice::Template has no EnableRunCommand parameter; skipping the VM agent and Run Command checks."
+          fi
           # The VM downloads its scripts from OpnScriptURI: point it at the branch under test.
           if [ -n "$SCRIPT_REF" ]; then
             EXTRA+=(OpnScriptURI="https://raw.githubusercontent.com/${{ github.repository }}/${SCRIPT_REF}/scripts/")
@@ -160,6 +175,45 @@ jobs:
           # Waits for the reboot into OPNsense (two logins 2 minutes apart within
           # 20 minutes per URL), then checks that 'opnsense' is rejected.
           python3 .github/scripts/check_webgui.py --reject-default --no-legacy-rules "$OPN_PASSWORD" $URLS
+
+      - name: Check the VM agent and Run Command
+        if: env.AGENT_CHECKS == 'true'
+        env:
+          RUN_COMMAND: ${{ inputs.enable-run-command }}
+        run: |
+          # Runs after the WebGUI check, so the firewalls have rebooted into OPNsense.
+          # For every firewall: the VM is Succeeded (not stuck in Updating), the VM
+          # agent is Ready and, with EnableRunCommand, az vm run-command returns
+          # opnsense-version for the deployed series.
+          OPN_VERSION=$(az deployment group show -g "$RG" -n deployment-test --query "properties.parameters.OpnVersion.value" -o tsv 2>/dev/null || true)
+          fail=0
+          for vm in $(az vm list -g "$RG" --query "[?starts_with(name, '$VM_NAME')].name" -o tsv); do
+            ok=""
+            for i in $(seq 1 20); do
+              state=$(az vm show -g "$RG" -n "$vm" --query provisioningState -o tsv)
+              agent=$(az vm get-instance-view -g "$RG" -n "$vm" --query "instanceView.vmAgent.statuses[0].displayStatus" -o tsv)
+              echo "$(date +%T) $vm: VM $state, agent $agent"
+              if [ "$state" = Succeeded ] && [ "$agent" = Ready ]; then ok=1; break; fi
+              sleep 30
+            done
+            if [ -z "$ok" ]; then
+              echo "::error::$vm: VM agent not Ready or VM not Succeeded after 10 minutes (VM $state, agent $agent)"
+              fail=1; continue
+            fi
+            echo "- $SCENARIO ($VNET_MODE VNet), $vm: VM agent Ready" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$RUN_COMMAND" != true ]; then continue; fi
+            out=$(timeout 600 az vm run-command invoke -g "$RG" -n "$vm" --command-id RunShellScript \
+              --scripts "opnsense-version" --query "value[0].message" -o tsv 2>&1 || true)
+            echo "::group::$vm run-command output"; echo "$out"; echo "::endgroup::"
+            if echo "$out" | grep -q "OPNsense $OPN_VERSION"; then
+              echo "OK: $vm: run-command returned $(echo "$out" | grep -o "OPNsense [^ ]*")"
+              echo "- $SCENARIO ($VNET_MODE VNet), $vm: run-command \`$(echo "$out" | grep -o "OPNsense [^ ]* ([^)]*)")\`" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::$vm: az vm run-command did not return 'OPNsense $OPN_VERSION' within 10 minutes"
+              fail=1
+            fi
+          done
+          exit $fail
 
       - name: Check Gateway Load Balancer
         if: inputs.scenario == 'GatewayLoadBalancer'

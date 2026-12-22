@@ -519,6 +519,15 @@
                     "hideConfirmation": false
                   },
                   "visible": true
+                },
+                {
+                  "name": "EnableRunCommand",
+                  "type": "Microsoft.Common.CheckBox",
+                  "label": "Enable Azure Run Command",
+                  "defaultValue": true,
+                  "visible": true,
+                  "constraints": {},
+                  "toolTip": "Lets az vm run-command and the portal's Run command blade run shell commands on the firewall as root, through the VM agent. It turns on FreeBSD's Linux binary compatibility (the Run Command extension is a Linux program). Clear it to keep that layer off the firewall; the VM agent runs either way."
                 }
               ],
               "visible": true
@@ -1130,6 +1139,7 @@
         "OpnScriptURI": "[steps('advanced').scripts.OpnScriptURI]",
         "ShellScriptName": "[steps('advanced').scripts.ShellScriptName]",
         "OpnVersion": "[steps('firewall').opnsense.OpnVersion]",
+        "EnableRunCommand": "[steps('firewall').opnsense.EnableRunCommand]",
         "WALinuxVersion": "[steps('advanced').scripts.WALinuxVersion]",
         "AcceptFreeBSDTerms": "[steps('basics').marketplace.AcceptFreeBSDTerms]",
         "OpnSensePassword": "[if(empty(steps('firewall').opnsense.OpnSensePassword),'opnsense',steps('firewall').opnsense.OpnSensePassword)]",
