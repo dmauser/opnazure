@@ -30,7 +30,7 @@ var vnetCidr = parseCidr(vnetAddress)
 var vnetPrefix = '${vnetCidr.network}/${vnetCidr.cidr}'
 var subnetAddress = vnetCidr.cidr >= 24 ? vnetPrefix : cidrSubnet(vnetPrefix, 24, 0)
 
-var lbName = '${namePrefix}-LoadBalance'
+var lbName = '${namePrefix}-LB'
 
 var cloudInit = '''#cloud-config
 write_files:
@@ -223,7 +223,7 @@ resource vm 'Microsoft.Compute/virtualMachines@2023-07-01' = {
       vmSize: vmSize
     }
     osProfile: {
-      computerName: toLower('${namePrefix}-VM')
+      computerName: 'glb-testapp-vm'
       adminUsername: 'azureuser'
       adminPassword: adminPassword
       customData: base64(cloudInit)
