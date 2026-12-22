@@ -159,21 +159,40 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
 
 <a id="glb-test-app"></a>**GatewayLoadBalancer test app** (`DeployGLBTestApp`, on by default; the portal checkbox *Deploy a test application chained to the Gateway Load Balancer*): a ready-made consumer that shows traffic passing through the firewalls.
 
-- **What it deploys**, in the same resource group: VNet `GLB-TestApp-VNET` (address space `GLBTestAppVnetAddress`, default `10.100.0.0/16`; the app subnet is its first /24, or the whole VNet when it is a /24 or smaller. It is not peered, so it can't clash with your networks), an NSG that allows only TCP 80 from the internet, Ubuntu 24.04 VM `GLB-TestApp-VM` (`Standard_B1s`, no public IP, no SSH exposed) running a small web page, and Standard public load balancer `GLB-TestApp-LoadBalance` whose frontend is **chained to the Gateway LB**.
+- **What it deploys**, in the same resource group: VNet `OPNsense-GLB-TestApp-VNET` (address space `GLBTestAppVnetAddress`, default `10.100.0.0/16`; the app subnet is its first /24, or the whole VNet when it is a /24 or smaller. It is not peered, so it can't clash with your networks), an NSG that allows only TCP 80 from the internet, Ubuntu 24.04 VM `OPNsense-GLB-TestApp-VM` (`Standard_B1s`, no public IP, no SSH exposed) running a small web page, and Standard public load balancer `OPNsense-GLB-TestApp-LB` whose frontend is **chained to the Gateway LB**.
 - **Firewall rules it adds** on both firewalls: *GLB test app: allow HTTP from the internet (glbext)* (pass TCP 80 in on glbext) and *GLB test app: allow traffic from the application side (glbint)* (pass any in on glbint). Without the test app they are not created, and the firewalls start with default deny.
 - **Try it:** open the `glbTestAppUrl` output (`http://<test app public IP>/`). The page says which VM served it; each request went through one of the firewalls in VXLAN. To see the packets, run *Interfaces › Diagnostics › Packet Capture* on `vxlan1` and `vxlan0`: each request shows up on vxlan1 (glbext), then vxlan0 (glbint).
-- **Remove it later:** delete the two rules on the Primary and synchronize (the firewalls go back to default deny), then delete the `GLB-TestApp-*` resources. Deleting the test app's load balancer first is the clean way: it removes the chain.
+- **Remove it later:** delete the two rules on the Primary and synchronize (the firewalls go back to default deny), then delete the `OPNsense-GLB-TestApp-*` resources. Deleting the test app's load balancer first is the clean way: it removes the chain.
 - **Sign in to the test VM:** user `azureuser`, password = your `OpnSensePassword` when Azure accepts it as a Linux password (at least 3 of: lowercase, uppercase, digit, special character). With the default `opnsense`, or another password that doesn't qualify, the VM gets a random password instead and the deployment still succeeds; the `glbTestAppLogin` output says which one it got. The VM has no public IP and its NSG allows only TCP 80, so sign in through:
-  - **Serial Console** (no extra resources): portal › `GLB-TestApp-VM` › *Help* › *Serial console*, or `az serial-console connect -g <rg> -n GLB-TestApp-VM` (needs the `serial-console` CLI extension). Boot diagnostics is already enabled.
-  - **Azure Bastion**: add an `AzureBastionSubnet` (/26 or larger) to `GLB-TestApp-VNET` and deploy Bastion there; with a VNet of /24 or smaller there is no room, so pick a larger `GLBTestAppVnetAddress`.
-  - **Run Command**, to run a command without signing in: `az vm run-command invoke -g <rg> -n GLB-TestApp-VM --command-id RunShellScript --scripts "systemctl status testapp"`.
-  - To set or reset the password: `az vm user update -g <rg> -n GLB-TestApp-VM -u azureuser -p <new password>`.
+  - **Serial Console** (no extra resources): portal › `OPNsense-GLB-TestApp-VM` › *Help* › *Serial console*, or `az serial-console connect -g <rg> -n OPNsense-GLB-TestApp-VM` (needs the `serial-console` CLI extension). Boot diagnostics is already enabled.
+  - **Azure Bastion**: add an `AzureBastionSubnet` (/26 or larger) to `OPNsense-GLB-TestApp-VNET` and deploy Bastion there; with a VNet of /24 or smaller there is no room, so pick a larger `GLBTestAppVnetAddress`.
+  - **Run Command**, to run a command without signing in: `az vm run-command invoke -g <rg> -n OPNsense-GLB-TestApp-VM --command-id RunShellScript --scripts "systemctl status testapp"`.
+  - To set or reset the password: `az vm user update -g <rg> -n OPNsense-GLB-TestApp-VM -u azureuser -p <new password>`.
   
   The VM reaches the internet through an outbound rule on its load balancer, from the test app's public IP. That traffic goes through the firewalls too (in on glbint, allowed by the glbint rule), so `apt` works while that rule is in place.
 - **Its address space:** set *Test application VNet address space* in the portal (shown under the checkbox), or pass `GLBTestAppVnetAddress=<CIDR>` (/8 to /29). The firewall rules don't depend on it.
 - **Opt out:** uncheck the box in the portal, or pass `DeployGLBTestApp=false`. The firewall pair is deployed alone, with no rules, ready for your own application.
 
 <a id="no-public-ip"></a>
+
+<a id="resource-names"></a>
+### Resource names and tags
+
+Every resource name starts with the firewall VM name (`virtualMachineName`, `OPNsense` by default in the portal), so several deployments can share a resource group. With `OPNsense`:
+
+| Resource | Name |
+|---|---|
+| Firewall VMs | `OPNsense` (TwoNics), `OPNsense-Primary` / `OPNsense-Secondary` (HA pairs) |
+| Firewall NICs | `<VM>-Untrusted-NIC`, `<VM>-Trusted-NIC` |
+| Firewall NSG and public IP | `OPNsense-NSG`, `OPNsense-PublicIP` (`OPNsense-SetupPublicIP` with `setupOnly`) |
+| Load balancers | `OPNsense-External-LB`, `OPNsense-Internal-LB` (Active-Active), `OPNsense-Gateway-LB` (GatewayLoadBalancer) |
+| Windows management VM | `OPNsense-WinVM` (computer name `win11-mgmt`), with `-NIC`, `-NSG`, `-PublicIP`, and the route table `OPNsense-WinVM-RouteTable` |
+| GatewayLoadBalancer test app | `OPNsense-GLB-TestApp-VNET`, `-VM` (host name `glb-testapp-vm`), `-LB`, `-NSG`, `-PublicIP`, `-NIC` |
+| VNet | `OPN-VNET` (`virtualNetworkName`), with `Untrusted-Subnet`, `Trusted-Subnet` and `Windows-VM-Subnet` |
+
+Inside the load balancers: the backend pools are `OPNsense`, the health probes `HTTPS` (TCP 443), the WebGUI NAT rules `Primary-WebGUI` (50443) and `Secondary-WebGUI` (50444), the outbound rule `Outbound-OPNsense`, the HA-ports rules `HA-Ports-Rule`, and the external LB's example floating-IP rule `Example-FloatingIP-TCP3389`.
+
+Every resource is tagged `deployedBy: opnazure` and `scenario: <TwoNics | Active-Active | GatewayLoadBalancer>`, so `az resource list --tag deployedBy=opnazure` finds them. `Tags` and the portal's Tags step add your own tags, and can override these two.
 
 ### Firewall without a public IP (TwoNics)
 
