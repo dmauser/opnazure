@@ -76,6 +76,7 @@ OPNsense 26.7 on FreeBSD 15.1, a third scenario behind an Azure Gateway Load Bal
   - the `python` link points at the interpreter, not at `python3.x-config`;
   - `dmidecode` is installed, so the agent keeps its state over the reboot instead of re-running the Custom Script extension, which then failed and left the VM *Updating* forever.
 - **GatewayLoadBalancer test app outbound access.** The test app's load balancer gets an outbound rule, so the test VM can reach the internet (through the firewalls, from the test app's public IP). Before, it had no outbound path at all.
+- **OPNsense no longer boot-loops on MANA hosts.** With accelerated networking on a host with the Microsoft Azure Network Adapter (MANA, used by Intel v6 sizes such as `Standard_D4s_v6`), FreeBSD's MANA driver made OPNsense's kernel panic at every boot, although the deployment reported success. The setup now keeps that driver from loading, so the firewall uses Azure's synthetic network interface on those hosts. Mellanox hosts keep full accelerated networking. See [Known limitations](README.md#known-limitations).
 
 ### Security
 

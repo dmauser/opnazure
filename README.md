@@ -351,6 +351,7 @@ The template always deploys the `latest` version of the FreeBSD 15.1 image. If a
 - **Custom Script extension 1.x.** FreeBSD only supports the legacy `CustomScriptForLinux` 1.x extension, which does not run on Python 3.12 or later. FreeBSD 15.1 ships Python 3.11, so this works today; a future image with a newer Python will break deployments until Microsoft updates the extension. The weekly test watches for this; see [Custom Script extension broken](#custom-script-extension-broken).
 - The Azure Linux Agent is built from source (`WALinuxVersion`) because OPNsense does not ship it.
 - Run Command is the only VM extension that works after the setup, and only with `EnableRunCommand=true`. See [Run Command](#run-command).
+- **No MANA acceleration yet.** On hosts with the Microsoft Azure Network Adapter ([MANA](https://learn.microsoft.com/azure/virtual-network/accelerated-networking-mana-overview)), used by Intel v6 sizes such as `Standard_D4s_v6` and possibly by other sizes, FreeBSD's MANA driver crashes OPNsense at boot. The setup keeps that driver from loading (`devmatch_blocklist="if_mana"` in `/etc/rc.conf`), so with accelerated networking on a MANA host the firewall works through Azure's synthetic network interface, which Azure serves at near line rate. Mellanox hosts (for example AMD sizes such as `Standard_D4as_v5` and `Standard_D4as_v6`) use full accelerated networking.
 
 ## Development
 
@@ -391,7 +392,7 @@ Both deployment tests run [`deployment-test.yml`](.github/workflows/deployment-t
 
 ## Changelog
 
-What changed in each release: [CHANGELOG.md](CHANGELOG.md). Latest: **2026.12** (OPNsense 26.7 on FreeBSD 15.1, the GatewayLoadBalancer scenario, availability zones, Spot, public IP choices, Azure Run Command, a redesigned portal wizard, and resource names and tags that identify each deployment).
+What changed in each release: [CHANGELOG.md](CHANGELOG.md). Latest: **2026.12** (OPNsense 26.7 on FreeBSD 15.1, the GatewayLoadBalancer scenario, availability zones, Spot, public IP choices, Azure Run Command, a redesigned portal wizard, resource names and tags that identify each deployment, and a fix for boot loops on MANA hosts).
 
 ## Hands-on labs
 
