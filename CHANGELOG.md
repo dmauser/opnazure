@@ -11,10 +11,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - **Azure Run Command** on the firewalls (`EnableRunCommand`, on by default, also in the portal wizard): `az vm run-command invoke … --command-id RunShellScript` and the portal's Run command blade run shell commands as root without signing in. It turns on FreeBSD's Linux binary compatibility, which the Linux Run Command extension needs. See [Run Command](README.md#run-command).
+- **`OpnConfigURI`**: the base URI the setup script downloads the config XML templates from (`config.xml`, `config-active-active-*.xml`, the GLB ones). Labs can ship their own configuration without forking the script. Empty (default) = `OpnScriptURI`, so existing deployments are unchanged.
+- **Hands-on labs:** the README links the [azure-opnsense-labs](https://github.com/dmauser/azure-opnsense-labs) step-by-step labs.
 - **CI:** the deployment tests check that every firewall's VM agent is *Ready* and that `az vm run-command` returns `opnsense-version`. The Deployment Checker has a `run-command` input to test without it.
 
 ### Fixed
 
+- **Parallel deployments in one resource group.** A second OPNsense deployment started while the first was running failed with `DeploymentActive`, because both used the same subscription-level FreeBSD terms deployment names. The names now include the VM name.
 - **"VM Agent is unresponsive" after the reboot into OPNsense.** The Azure VM agent now keeps running under OPNsense and the VMs report *Ready*:
   - setuptools is installed for OPNsense's Python, without which the agent was never installed;
   - the agent is enabled at boot and its configuration is where it looks for it on FreeBSD;
