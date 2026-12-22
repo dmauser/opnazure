@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Active-Active: outbound internet from subnets behind the firewalls could fail on one firewall.** When the external load balancer's public IP came first on the untrusted NIC (it depends on the boot order), outbound NAT used it as source, and Azure drops those packets. The public IP is now a virtual IP on the loopback interface. Existing deployments: on the Primary, in **Interfaces › Virtual IPs › Settings**, set the `ELB-IP` entry's interface to *Loopback* and apply, sync to the Secondary (*System › High Availability › Status › Synchronize*), then reboot the firewalls one at a time: the address stays on the untrusted NIC until a reboot.
+
 ## [2026.12] - 2026-12-22
 
 OPNsense 26.7 on FreeBSD 15.1, a third scenario behind an Azure Gateway Load Balancer, and a redesigned portal wizard with many more deployment choices.
