@@ -221,8 +221,9 @@ jobs:
         run: |
           # Gateway SKU, frontend at the 4th address of the trusted subnet (10.0.1.4),
           # both VXLAN tunnel interfaces and the two firewalls in the backend pool.
-          az network lb show -g "$RG" -n Gateway-LoadBalance \
-            --query "{sku:sku.name, frontendIP:frontendIPConfigurations[0].privateIPAddress, tunnels:backendAddressPools[0].tunnelInterfaces[].join(':', [type, to_string(identifier), to_string(port)]), backends:length(backendAddressPools[0].backendIPConfigurations)}" \
+          # Found by SKU, not by name (the name starts with the VM name).
+          az network lb list -g "$RG" \
+            --query "[?sku.name=='Gateway'] | [0].{sku:sku.name, frontendIP:frontendIPConfigurations[0].privateIPAddress, tunnels:backendAddressPools[0].tunnelInterfaces[].join(':', [type, to_string(identifier), to_string(port)]), backends:length(backendAddressPools[0].backendIPConfigurations)}" \
             -o json | tee glb.json
           python3 - <<'PY'
           import json, sys

@@ -179,7 +179,9 @@ var tagTypes = [
   'Microsoft.Network/virtualNetworks'
   'Microsoft.Network/routeTables'
 ]
-var tagsByType = toObject(tagTypes, t => t, t => union(Tags, TagsByResource[?t] ?? {}))
+// Every resource gets deployedBy: opnazure (overridable), so the template's resources are easy to find.
+var defaultTags = { deployedBy: 'opnazure' }
+var tagsByType = toObject(tagTypes, t => t, t => union(defaultTags, Tags, TagsByResource[?t] ?? {}))
 var setupOnlyPublicIP = PublicIPOption == 'setupOnly'
 var createPublicIP = PublicIPOption == 'new' || setupOnlyPublicIP
 // No public IP on the firewall once the deployment is done.
@@ -207,19 +209,20 @@ var VMOPNsensePrimaryName = '${virtualMachineName}-Primary'
 var VMOPNsenseSecondaryName = '${virtualMachineName}-Secondary'
 var publicIPAddressName = !empty(PublicIPName) ? PublicIPName : setupOnlyPublicIP ? '${virtualMachineName}-SetupPublicIP' : '${virtualMachineName}-PublicIP'
 var networkSecurityGroupName = '${virtualMachineName}-NSG'
-var externalLoadBalanceName = 'External-LoadBalance'
+// Resource names start with virtualMachineName, so several deployments can share a resource group.
+var externalLoadBalanceName = '${virtualMachineName}-External-LB'
 var externalLoadBalanceFIPConfName = 'FW'
-var externalLoadBalanceBAPName = 'OPNSense'
-var externalLoadBalanceProbeName = 'HTTPs'
-var externalLoadBalancingRuleName = 'RDP'
-var externalLoadBalanceOutRuleName = 'OutBound-OPNSense'
-var internalLoadBalanceName = 'Internal-LoadBalance'
+var externalLoadBalanceBAPName = 'OPNsense'
+var externalLoadBalanceProbeName = 'HTTPS'
+var externalLoadBalancingRuleName = 'Example-FloatingIP-TCP3389'
+var externalLoadBalanceOutRuleName = 'Outbound-OPNsense'
+var internalLoadBalanceName = '${virtualMachineName}-Internal-LB'
 var internalLoadBalanceFIPConfName = 'FW'
-var internalLoadBalanceBAPName = 'OPNSense'
-var internalLoadBalanceProbeName = 'HTTPs'
-var internalLoadBalancingRuleName = 'Internal-HA-Port-Rule'
-var externalLoadBalanceNatRuleName1 = 'primary-nva-mgmt'
-var externalLoadBalanceNatRuleName2 = 'scondary-nva-mgmt'
+var internalLoadBalanceBAPName = 'OPNsense'
+var internalLoadBalanceProbeName = 'HTTPS'
+var internalLoadBalancingRuleName = 'HA-Ports-Rule'
+var externalLoadBalanceNatRuleName1 = 'Primary-WebGUI'
+var externalLoadBalanceNatRuleName2 = 'Secondary-WebGUI'
 var useexistingvirtualNetwork = existingvirtualNetwork == 'new' ? false : true
 
 // Gateway Load Balancer scenario: an active-active pair like Active-Active, but the
@@ -230,16 +233,16 @@ var isGLB = scenarioOption == 'GatewayLoadBalancer'
 var isHAPair = isActiveActive || isGLB
 var deployWindowsVM = DeployWindows && !isGLB
 var deployGLBTestApp = isGLB && DeployGLBTestApp
-var gatewayLoadBalanceName = 'Gateway-LoadBalance'
+var gatewayLoadBalanceName = '${virtualMachineName}-Gateway-LB'
 var gatewayLoadBalanceFIPConfName = 'FW'
-var gatewayLoadBalanceBAPName = 'OPNSense'
-var gatewayLoadBalanceProbeName = 'HTTPs'
-var gatewayLoadBalancingRuleName = 'GWLB-HA-Port-Rule'
+var gatewayLoadBalanceBAPName = 'OPNsense'
+var gatewayLoadBalanceProbeName = 'HTTPS'
+var gatewayLoadBalancingRuleName = 'HA-Ports-Rule'
 var trustedSubnetFullName = '${virtualNetworkName}/${useexistingvirtualNetwork ? existingTrustedSubnetName : trustedSubnetName}'
 
 var windowsvmsubnetname = 'Windows-VM-Subnet'
-var winvmroutetablename = 'winvmroutetable'
-var winvmName = 'VM-Win11Client'
+var winvmroutetablename = '${virtualMachineName}-WinVM-RouteTable'
+var winvmName = '${virtualMachineName}-WinVM'
 var winvmnetworkSecurityGroupName = '${winvmName}-NSG'
 var winvmpublicipName = '${winvmName}-PublicIP'
 
@@ -731,13 +734,14 @@ module glb 'modules/vnet/lb.bicep' = if (isGLB) {
 
 // GatewayLoadBalancer: optional test application chained to the Gateway LB
 module glbTestApp 'modules/glb/testapp.bicep' = if (deployGLBTestApp) {
-  name: 'GLB-TestApp'
+  name: '${virtualMachineName}-GLB-TestApp'
   params: {
     tagsByType: tagsByType
     Location: Location
     gatewayLoadBalancerFrontendId: resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', gatewayLoadBalanceName, gatewayLoadBalanceFIPConfName)
     adminPassword: glbTestAppUsesOpnSensePassword ? OpnSensePassword : TempPassword
     vnetAddress: GLBTestAppVnetAddress
+    namePrefix: '${virtualMachineName}-GLB-TestApp'
   }
   dependsOn: [
     glb
@@ -1038,8 +1042,8 @@ output trustedNextHopIP string = isActiveActive ? ilb!.outputs.frontendIP.privat
 output gatewayLoadBalancerFrontendId string = isGLB ? resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', gatewayLoadBalanceName, gatewayLoadBalanceFIPConfName) : ''
 @sys.description('GatewayLoadBalancer with DeployGLBTestApp only: URL of the test application (through the firewalls).')
 output glbTestAppUrl string = deployGLBTestApp ? glbTestApp!.outputs.url : ''
-@sys.description('GatewayLoadBalancer with DeployGLBTestApp only: how to sign in to the test app VM (GLB-TestApp-VM): its user name and which password it got.')
-output glbTestAppLogin string = !deployGLBTestApp ? '' : glbTestAppUsesOpnSensePassword ? 'azureuser, with the OPNsense password (OpnSensePassword). No public IP: use Serial Console or Bastion.' : 'azureuser, with a random password: the OPNsense password does not meet the Azure Linux password rules. Set one with: az vm user update -g ${resourceGroup().name} -n GLB-TestApp-VM -u azureuser -p <password>'
+@sys.description('GatewayLoadBalancer with DeployGLBTestApp only: how to sign in to the test app VM (<virtualMachineName>-GLB-TestApp-VM): its user name and which password it got.')
+output glbTestAppLogin string = !deployGLBTestApp ? '' : glbTestAppUsesOpnSensePassword ? 'azureuser, with the OPNsense password (OpnSensePassword). No public IP: use Serial Console or Bastion.' : 'azureuser, with a random password: the OPNsense password does not meet the Azure Linux password rules. Set one with: az vm user update -g ${resourceGroup().name} -n ${virtualMachineName}-GLB-TestApp-VM -u azureuser -p <password>'
 @sys.description('Size of the OPNsense VMs (virtualMachineSize, or Standard_D2as_v5 when UseSpotInstances replaces a B-series size).')
 output firewallVmSize string = firewallVmSize
 @sys.description('GatewayLoadBalancer only: GLB frontend IP (VXLAN remote endpoint of both NVAs).')
