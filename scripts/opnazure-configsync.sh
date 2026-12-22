@@ -155,7 +155,10 @@ pull() {
         return 1
     fi
     set_hostname "$_new" "$(hostname -s)"
-    if [ -f "${STATE}/hash" ] && [ "$(norm_hash "$_new")" = "$(norm_hash "$CONFIG")" ]; then
+    # Same content (an instance that installed with the shared config, or its own
+    # upload): record it, nothing to apply, so the filter isn't reloaded for nothing.
+    if [ "$(norm_hash "$_new")" = "$(norm_hash "$CONFIG")" ]; then
+        [ -f "${STATE}/hash" ] || log "Shared config already in place (ETag ${_etag}): nothing to apply."
         save_state "$_etag" "$(norm_hash "$CONFIG")"
         return 0
     fi
