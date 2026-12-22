@@ -8,23 +8,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Added
-
-- **Default tags** on every resource the template creates: `deployedBy: opnazure` and `scenario` (`TwoNics`, `Active-Active` or `GatewayLoadBalancer`). Find them with `az resource list --tag deployedBy=opnazure`. Your own `Tags` can override them.
-
-### Changed
-
-- **Resource names start with the firewall VM name**, so several deployments can share a resource group (see [Resource names and tags](README.md#resource-names)). With the default `OPNsense`:
-  - load balancers: `External-LoadBalance` → `OPNsense-External-LB`, `Internal-LoadBalance` → `OPNsense-Internal-LB`, `Gateway-LoadBalance` → `OPNsense-Gateway-LB`;
-  - Windows management VM: `VM-Win11Client` → `OPNsense-WinVM` (computer name `win11-mgmt`), route table `winvmroutetable` → `OPNsense-WinVM-RouteTable`;
-  - GatewayLoadBalancer test app: `GLB-TestApp-*` → `OPNsense-GLB-TestApp-*` (host name `glb-testapp-vm`), its load balancer `-LoadBalance` → `-LB`.
-- **Load balancer parts renamed:** the WebGUI NAT rules `primary-nva-mgmt` / `scondary-nva-mgmt` → `Primary-WebGUI` / `Secondary-WebGUI`, the example rule `RDP` → `Example-FloatingIP-TCP3389`, pools `OPNSense` → `OPNsense`, probes `HTTPs` → `HTTPS`, HA-ports rules → `HA-Ports-Rule`, outbound rule → `Outbound-OPNsense`.
-- **Redeploying over a deployment made before this change isn't supported:** Azure would create the renamed resources next to the old ones, and the new external load balancer can't take the public IP the old one still holds. Deploy into a new resource group.
-
-### Fixed
-
-- **GatewayLoadBalancer test app outbound access.** The test app's load balancer gets an outbound rule, so the test VM can reach the internet (through the firewalls, from the test app's public IP). Before, it had no outbound path at all.
-
 ## [2026.12] - 2026-12-22
 
 OPNsense 26.7 on FreeBSD 15.1, a third scenario behind an Azure Gateway Load Balancer, and a redesigned portal wizard with many more deployment choices.
@@ -55,6 +38,7 @@ OPNsense 26.7 on FreeBSD 15.1, a third scenario behind an Azure Gateway Load Bal
 - **`OpnConfigURI`**: the base URI the setup script downloads the config XML templates from (`config.xml`, `config-active-active-*.xml`, the GLB ones). Labs can ship their own configuration without forking the script. Empty (default) = `OpnScriptURI`, so existing deployments are unchanged.
 - **Hands-on labs:** the README links the [azure-opnsense-labs](https://github.com/dmauser/azure-opnsense-labs) step-by-step labs.
 - **CI:** the deployment tests check that every firewall's VM agent is *Ready* and that `az vm run-command` returns `opnsense-version`. The Deployment Checker has a `run-command` input to test without it.
+- **Default tags** on every resource the template creates: `deployedBy: opnazure` and `scenario` (`TwoNics`, `Active-Active` or `GatewayLoadBalancer`). Find them with `az resource list --tag deployedBy=opnazure`. Your own `Tags` can override them.
 
 ### Changed
 
@@ -69,6 +53,12 @@ OPNsense 26.7 on FreeBSD 15.1, a third scenario behind an Azure Gateway Load Bal
 - **Fails loudly.** The setup script fails the deployment on errors instead of reporting success.
 - Active-Active firewalls get the same WAN/LAN dashboard as TwoNics.
 - The temporary provisioning password is random.
+- **Resource names start with the firewall VM name**, so several deployments can share a resource group (see [Resource names and tags](README.md#resource-names)). With the default `OPNsense`:
+  - load balancers: `External-LoadBalance` → `OPNsense-External-LB`, `Internal-LoadBalance` → `OPNsense-Internal-LB`, `Gateway-LoadBalance` → `OPNsense-Gateway-LB`;
+  - Windows management VM: `VM-Win11Client` → `OPNsense-WinVM` (computer name `win11-mgmt`), route table `winvmroutetable` → `OPNsense-WinVM-RouteTable`;
+  - GatewayLoadBalancer test app: `GLB-TestApp-*` → `OPNsense-GLB-TestApp-*` (host name `glb-testapp-vm`), its load balancer `-LoadBalance` → `-LB`.
+- **Load balancer parts renamed:** the WebGUI NAT rules `primary-nva-mgmt` / `scondary-nva-mgmt` → `Primary-WebGUI` / `Secondary-WebGUI`, the example rule `RDP` → `Example-FloatingIP-TCP3389`, pools `OPNSense` → `OPNsense`, probes `HTTPs` → `HTTPS`, HA-ports rules → `HA-Ports-Rule`, outbound rule → `Outbound-OPNsense`.
+- **Redeploying over a deployment made before this change isn't supported:** Azure would create the renamed resources next to the old ones, and the new external load balancer can't take the public IP the old one still holds. Deploy into a new resource group.
 
 ### Removed
 
@@ -85,6 +75,7 @@ OPNsense 26.7 on FreeBSD 15.1, a third scenario behind an Azure Gateway Load Bal
   - the agent is enabled at boot and its configuration is where it looks for it on FreeBSD;
   - the `python` link points at the interpreter, not at `python3.x-config`;
   - `dmidecode` is installed, so the agent keeps its state over the reboot instead of re-running the Custom Script extension, which then failed and left the VM *Updating* forever.
+- **GatewayLoadBalancer test app outbound access.** The test app's load balancer gets an outbound rule, so the test VM can reach the internet (through the firewalls, from the test app's public IP). Before, it had no outbound path at all.
 
 ### Security
 
