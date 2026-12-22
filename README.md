@@ -371,7 +371,7 @@ Both deployment tests run [`deployment-test.yml`](.github/workflows/deployment-t
 
 ## Changelog
 
-What changed in each release: [CHANGELOG.md](CHANGELOG.md). Latest: **2026.12** (OPNsense 26.7 on FreeBSD 15.1, the GatewayLoadBalancer scenario, availability zones, Spot, public IP choices and a redesigned portal wizard).
+What changed in each release: [CHANGELOG.md](CHANGELOG.md). Latest: **2026.12** (OPNsense 26.7 on FreeBSD 15.1, the GatewayLoadBalancer scenario, availability zones, Spot, public IP choices, Azure Run Command and a redesigned portal wizard).
 
 ## Hands-on labs
 
