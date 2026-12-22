@@ -456,9 +456,69 @@
                   "type": "Microsoft.Common.CheckBox",
                   "label": "Availability zones",
                   "defaultValue": false,
-                  "toolTip": "TwoNics: zone 1. Active-Active and Gateway Load Balancer: Primary in zone 1, Secondary in zone 2, so one zone failure leaves one firewall running. The OPNsense public IP is made zone-redundant. The region and the VM size must support availability zones. Regions with zones: https://learn.microsoft.com/azure/reliability/availability-zones-region-support",
+                  "toolTip": "Places the firewalls in availability zones you pick below (Active-Active and Gateway Load Balancer: one per zone, so one zone failure leaves one firewall running). The OPNsense public IP is made zone-redundant. The region and the VM size must support availability zones. Regions with zones: https://learn.microsoft.com/azure/reliability/availability-zones-region-support",
                   "constraints": {},
                   "visible": true
+                },
+                {
+                  "name": "PrimaryZone",
+                  "type": "Microsoft.Common.DropDown",
+                  "label": "Zone (firewall, or Primary)",
+                  "defaultValue": "Zone 1",
+                  "toolTip": "Availability zone of the TwoNics firewall, or of the Primary in Active-Active and Gateway Load Balancer.",
+                  "constraints": {
+                    "allowedValues": [
+                      {
+                        "label": "Zone 1",
+                        "value": "1"
+                      },
+                      {
+                        "label": "Zone 2",
+                        "value": "2"
+                      },
+                      {
+                        "label": "Zone 3",
+                        "value": "3"
+                      }
+                    ],
+                    "required": true
+                  },
+                  "visible": "[steps('firewall').availability.UseAvailabilityZones]"
+                },
+                {
+                  "name": "SecondaryZone",
+                  "type": "Microsoft.Common.DropDown",
+                  "label": "Zone (Secondary)",
+                  "defaultValue": "Zone 2",
+                  "toolTip": "Availability zone of the Secondary. Pick a different zone from the Primary, so one zone failure leaves one firewall running.",
+                  "constraints": {
+                    "allowedValues": [
+                      {
+                        "label": "Zone 1",
+                        "value": "1"
+                      },
+                      {
+                        "label": "Zone 2",
+                        "value": "2"
+                      },
+                      {
+                        "label": "Zone 3",
+                        "value": "3"
+                      }
+                    ],
+                    "required": true
+                  },
+                  "visible": "[and(steps('firewall').availability.UseAvailabilityZones,not(equals(steps('basics').scenario.scenarioOption,'TwoNics')))]"
+                },
+                {
+                  "name": "zoneCapacityInfo",
+                  "type": "Microsoft.Common.InfoBox",
+                  "visible": "[steps('firewall').availability.UseAvailabilityZones]",
+                  "options": {
+                    "icon": "Info",
+                    "text": "If the deployment fails with ZonalAllocationFailed, Azure has no capacity for this VM size in that zone right now. Redeploy with another zone (the error message names the zones that have capacity), a similar size, or Availability zones turned off, which lets Azure place the VMs anywhere in the region.",
+                    "uri": "https://aka.ms/allocation-guidance"
+                  }
                 },
                 {
                   "name": "UseSpotInstances",
@@ -924,14 +984,14 @@
               "label": "Public access",
               "elements": [
                 {
-                  "name": "publicIpTwoNics",
+                  "name": "publicIp",
                   "type": "Microsoft.Network.PublicIpAddressCombo",
                   "label": {
                     "publicIpAddress": "Public IP address",
                     "domainNameLabel": "DNS name"
                   },
                   "toolTip": {
-                    "publicIpAddress": "Create a new Standard public IP, or pick an existing Standard static public IP that is not in use. None: the firewall has no public IP after deployment (next section: a temporary IP for the setup, or your own outbound access).",
+                    "publicIpAddress": "Create a new Standard public IP, or pick an existing Standard static public IP that is not in use. None (TwoNics only): the firewall has no public IP after deployment (next section: a temporary IP for the setup, or your own outbound access). Active-Active and Gateway Load Balancer need one: with None, a new one is created.",
                     "domainNameLabel": ""
                   },
                   "defaultValue": {
@@ -947,33 +1007,16 @@
                     "hideDomainNameLabel": true,
                     "hideExisting": false
                   },
-                  "visible": "[equals(steps('basics').scenario.scenarioOption,'TwoNics')]"
+                  "visible": true
                 },
                 {
-                  "name": "publicIpHA",
-                  "type": "Microsoft.Network.PublicIpAddressCombo",
-                  "label": {
-                    "publicIpAddress": "Public IP address",
-                    "domainNameLabel": "DNS name"
-                  },
-                  "toolTip": {
-                    "publicIpAddress": "Create a new Standard public IP, or pick an existing Standard static public IP that is not in use.",
-                    "domainNameLabel": ""
-                  },
-                  "defaultValue": {
-                    "publicIpAddressName": "[concat(steps('firewall').vm.vmName, '-PublicIP')]"
-                  },
-                  "constraints": {
-                    "required": {
-                      "domainNameLabel": false
-                    }
-                  },
+                  "name": "publicIpNoneHA",
+                  "type": "Microsoft.Common.InfoBox",
+                  "visible": "[and(not(equals(steps('basics').scenario.scenarioOption,'TwoNics')),equals(steps('networking').publicAccess.publicIp.newOrExistingOrNone,'none'))]",
                   "options": {
-                    "hideNone": true,
-                    "hideDomainNameLabel": true,
-                    "hideExisting": false
-                  },
-                  "visible": "[not(equals(steps('basics').scenario.scenarioOption,'TwoNics'))]"
+                    "icon": "Warning",
+                    "text": "Active-Active and Gateway Load Balancer need a public IP for management: with None, a new Standard public IP named <firewall name>-PublicIP is created."
+                  }
                 },
                 {
                   "name": "ManagementSourceIP",
@@ -995,7 +1038,7 @@
               "name": "setupAccess",
               "type": "Microsoft.Common.Section",
               "label": "Internet access during setup",
-              "visible": "[and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),equals(steps('networking').publicAccess.publicIpTwoNics.newOrExistingOrNone,'none'))]",
+              "visible": "[and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),equals(steps('networking').publicAccess.publicIp.newOrExistingOrNone,'none'))]",
               "elements": [
                 {
                   "name": "setupOutbound",
@@ -1146,6 +1189,8 @@
         "ManagementSourceIP": "[steps('networking').publicAccess.ManagementSourceIP]",
         "DeployWindows": "[and(steps('addons').windows.DeployWindows,not(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer')))]",
         "UseAvailabilityZones": "[steps('firewall').availability.UseAvailabilityZones]",
+        "PrimaryZone": "[if(steps('firewall').availability.UseAvailabilityZones, steps('firewall').availability.PrimaryZone, '1')]",
+        "SecondaryZone": "[if(and(steps('firewall').availability.UseAvailabilityZones, not(equals(steps('basics').scenario.scenarioOption, 'TwoNics'))), steps('firewall').availability.SecondaryZone, '2')]",
         "UseSpotInstances": "[steps('firewall').availability.UseSpotInstances]",
         "DeployGLBTestApp": "[and(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('addons').glbTestApp.DeployGLBTestApp)]",
         "GLBTestAppVnetAddress": "[if(and(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('addons').glbTestApp.DeployGLBTestApp),steps('addons').glbTestApp.GLBTestAppVnetAddress,'10.100.0.0/16')]",
@@ -1157,9 +1202,9 @@
         "virtualNetworkName": "[if(equals(steps('basics').scenario.scenarioOption,'GatewayLoadBalancer'),steps('networking').vnet.vnetGatewayLoadBalancer.name,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetActiveActiveWindows.name,if(and(equals(steps('basics').scenario.scenarioOption,'Active-Active'),not(steps('addons').windows.DeployWindows)),steps('networking').vnet.vnetActiveActivenoWindows.name,if(and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('addons').windows.DeployWindows),steps('networking').vnet.vnetTwoNicsWindows.name,steps('networking').vnet.vnetTwoNicsnoWindows.name))))]",
         "OsDiskType": "[steps('firewall').vm.OsDiskType]",
         "EnableAcceleratedNetworking": "[steps('firewall').vm.EnableAcceleratedNetworking]",
-        "PublicIPOption": "[if(and(equals(steps('basics').scenario.scenarioOption,'TwoNics'),equals(steps('networking').publicAccess.publicIpTwoNics.newOrExistingOrNone,'none')),steps('networking').setupAccess.setupOutbound,if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).newOrExistingOrNone)]",
-        "PublicIPName": "[if(equals(if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).newOrExistingOrNone,'new'),if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).name,'')]",
-        "existingPublicIPId": "[if(equals(if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).newOrExistingOrNone,'existing'),concat('/subscriptions/',steps('basics').resourceScope.subscription.subscriptionId,'/resourceGroups/',if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).resourceGroup,'/providers/Microsoft.Network/publicIPAddresses/',if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').publicAccess.publicIpTwoNics,steps('networking').publicAccess.publicIpHA).name),'')]",
+        "PublicIPOption": "[if(equals(steps('networking').publicAccess.publicIp.newOrExistingOrNone,'none'),if(equals(steps('basics').scenario.scenarioOption,'TwoNics'),steps('networking').setupAccess.setupOutbound,'new'),steps('networking').publicAccess.publicIp.newOrExistingOrNone)]",
+        "PublicIPName": "[if(equals(steps('networking').publicAccess.publicIp.newOrExistingOrNone,'new'),steps('networking').publicAccess.publicIp.name,'')]",
+        "existingPublicIPId": "[if(equals(steps('networking').publicAccess.publicIp.newOrExistingOrNone,'existing'),concat('/subscriptions/',steps('basics').resourceScope.subscription.subscriptionId,'/resourceGroups/',steps('networking').publicAccess.publicIp.resourceGroup,'/providers/Microsoft.Network/publicIPAddresses/',steps('networking').publicAccess.publicIp.name),'')]",
         "TagsByResource": "[steps('tagsStep').tags]"
       },
       "kind": "ResourceGroup",
