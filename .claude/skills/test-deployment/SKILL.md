@@ -102,7 +102,7 @@ URLs: TwoNics `https://<pip>`; Active-Active Primary `https://<pip>:50443`, Seco
 **GatewayLoadBalancer** (same URLs as Active-Active): with `DeployGLBTestApp=true` (default),
 `curl` the `glbTestAppUrl` output: HTTP 200 proves the data path and the preconfigured rules.
 Outbound from the test VM (the test LB's outbound rule, through the GLB and in on glbint):
-`az vm run-command invoke -g <rg> -n GLB-TestApp-VM --command-id RunShellScript --scripts "curl -s -m 20 ifconfig.io"`
+`az vm run-command invoke -g <rg> -n <vm>-GLB-TestApp-VM --command-id RunShellScript --scripts "curl -s -m 20 ifconfig.io"`
 must print the test app's public IP (run-command works on the Ubuntu VM; on the NVAs it hangs, use the OPNsense API).
 Output `glbTestAppLogin` must say the VM got the OPNsense password when `OpnSensePassword` has 3 of
 lowercase/uppercase/digit/special (a random one otherwise, e.g. with the default `opnsense`).

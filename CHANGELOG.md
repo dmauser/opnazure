@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Default tags** on every resource the template creates: `deployedBy: opnazure` and `scenario` (`TwoNics`, `Active-Active` or `GatewayLoadBalancer`). Find them with `az resource list --tag deployedBy=opnazure`. Your own `Tags` can override them.
+
+### Changed
+
+- **Resource names start with the firewall VM name**, so several deployments can share a resource group (see [Resource names and tags](README.md#resource-names)). With the default `OPNsense`:
+  - load balancers: `External-LoadBalance` → `OPNsense-External-LB`, `Internal-LoadBalance` → `OPNsense-Internal-LB`, `Gateway-LoadBalance` → `OPNsense-Gateway-LB`;
+  - Windows management VM: `VM-Win11Client` → `OPNsense-WinVM` (computer name `win11-mgmt`), route table `winvmroutetable` → `OPNsense-WinVM-RouteTable`;
+  - GatewayLoadBalancer test app: `GLB-TestApp-*` → `OPNsense-GLB-TestApp-*` (host name `glb-testapp-vm`), its load balancer `-LoadBalance` → `-LB`.
+- **Load balancer parts renamed:** the WebGUI NAT rules `primary-nva-mgmt` / `scondary-nva-mgmt` → `Primary-WebGUI` / `Secondary-WebGUI`, the example rule `RDP` → `Example-FloatingIP-TCP3389`, pools `OPNSense` → `OPNsense`, probes `HTTPs` → `HTTPS`, HA-ports rules → `HA-Ports-Rule`, outbound rule → `Outbound-OPNsense`.
+- **Redeploying over a deployment made before this change isn't supported:** Azure would create the renamed resources next to the old ones, and the new external load balancer can't take the public IP the old one still holds. Deploy into a new resource group.
+
 ### Fixed
 
 - **GatewayLoadBalancer test app outbound access.** The test app's load balancer gets an outbound rule, so the test VM can reach the internet (through the firewalls, from the test app's public IP). Before, it had no outbound path at all.

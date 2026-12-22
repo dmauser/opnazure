@@ -179,8 +179,11 @@ var tagTypes = [
   'Microsoft.Network/virtualNetworks'
   'Microsoft.Network/routeTables'
 ]
-// Every resource gets deployedBy: opnazure (overridable), so the template's resources are easy to find.
-var defaultTags = { deployedBy: 'opnazure' }
+// Every resource gets deployedBy and scenario tags (overridable by Tags), so the template's resources are easy to find.
+var defaultTags = {
+  deployedBy: 'opnazure'
+  scenario: scenarioOption
+}
 var tagsByType = toObject(tagTypes, t => t, t => union(defaultTags, Tags, TagsByResource[?t] ?? {}))
 var setupOnlyPublicIP = PublicIPOption == 'setupOnly'
 var createPublicIP = PublicIPOption == 'new' || setupOnlyPublicIP
