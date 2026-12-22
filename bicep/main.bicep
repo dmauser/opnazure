@@ -129,6 +129,9 @@ param WinUsername string = ''
 @secure()
 param WinPassword string = ''
 
+@sys.description('DeployWindows only: attach the route table <virtualMachineName>-WinVM-RouteTable (0.0.0.0/0 to the firewall) to the Windows VM subnet, so the VM reaches the internet through the firewall. false (default): the route table is created but not attached, the VM uses its own public IP and RDP to it works from ManagementSourceIP. true: RDP to its public IP then works only from ManagementSourceIP (it gets a route straight to the internet) and not at all with \'*\': use Azure Bastion or an inbound DNAT through the firewalls. With an existing VNet, true changes existingWindowsSubnet (a route table it already has is kept).')
+param WindowsVMRouteThroughFirewall bool = false
+
 @sys.description('Existing Windows Subnet Name. Only required when deploying Windows in an existing subnet.')
 param existingWindowsSubnet string = ''
 
@@ -250,7 +253,9 @@ var winvmnetworkSecurityGroupName = '${winvmName}-NSG'
 var winvmpublicipName = '${winvmName}-PublicIP'
 // ManagementSourceIP as a route prefix (a bare IPv4 address gets /32).
 var managementSourcePrefix = length(split(ManagementSourceIP, '.')) == 4 && !contains(ManagementSourceIP, '/') ? '${ManagementSourceIP}/32' : ManagementSourceIP
-var addManagementRoute = deployWindowsVM && ManagementSourceIP != '*'
+// WindowsVMRouteThroughFirewall: attach the Windows route table to the Windows subnet.
+var attachWinRouteTable = deployWindowsVM && WindowsVMRouteThroughFirewall
+var addManagementRoute = attachWinRouteTable && ManagementSourceIP != '*'
 
 // Resources
 // Accept the FreeBSD marketplace terms (subscription scope): read the current
@@ -388,12 +393,15 @@ module vnet 'modules/vnet/vnet.bicep' = if(useexistingvirtualNetwork == false) {
       }
       {
         name: windowsvmsubnetname
-        properties: {
+        // With WindowsVMRouteThroughFirewall the route table is part of the VNet definition,
+        // so a redeploy of the VNet keeps it attached (and one without the option detaches it).
+        properties: attachWinRouteTable ? {
           addressPrefix: DeployWindowsSubnet
-          // Part of the VNet definition, so a redeploy of the VNet keeps it attached.
           routeTable: {
             id: winvmroutetable!.outputs.routetableID
           }
+        } : {
+          addressPrefix: DeployWindowsSubnet
         }
       }
     ]:[
@@ -991,6 +999,8 @@ module winvmroutetable 'modules/vnet/routetable.bicep' = if (deployWindowsVM) {
   }
 }
 
+var winvmNextHop = !deployWindowsVM ? '' : isActiveActive ? ilb!.outputs.frontendIP.privateIPAddress : opnSenseTwoNics!.outputs.trustedNicIP
+
 module winvmroutetableroutes 'modules/vnet/routetableroutes.bicep' = if (deployWindowsVM) {
   name: '${winvmroutetablename}-default'
   params: {
@@ -998,7 +1008,7 @@ module winvmroutetableroutes 'modules/vnet/routetableroutes.bicep' = if (deployW
     routeName: 'default'
     properties: {
       nextHopType: 'VirtualAppliance'
-      nextHopIpAddress: scenarioOption == 'Active-Active' ? ilb!.outputs.frontendIP.privateIPAddress : scenarioOption == 'TwoNics' ? opnSenseTwoNics!.outputs.trustedNicIP : ''
+      nextHopIpAddress: winvmNextHop
       addressPrefix: '0.0.0.0/0'
     }
   }
@@ -1028,7 +1038,7 @@ module winvmroutetablemgmt 'modules/vnet/routetableroutes.bicep' = if (addManage
 
 // Existing VNet: attach the route table to the existing Windows subnet, keeping its
 // other properties. A route table the subnet already has is kept (output windowsVmRouting).
-module winvmsubnetroutetable 'modules/vnet/subnet-routetable.bicep' = if (deployWindowsVM && useexistingvirtualNetwork) {
+module winvmsubnetroutetable 'modules/vnet/subnet-routetable.bicep' = if (attachWinRouteTable && useexistingvirtualNetwork) {
   name: '${winvmroutetablename}-subnet'
   params: {
     subnetName: '${virtualNetworkName}/${existingWindowsSubnet}'
@@ -1080,7 +1090,7 @@ output opnSenseWebGuiAccess string = isHAPair ? 'Primary: https://${fwPublicIPAd
 @sys.description('PublicIPOption setupOnly only: the setup public IP is detached from the firewall but still exists (and is billed). Delete it with this command.')
 output setupPublicIPDeleteCommand string = setupOnlyPublicIP ? 'az network public-ip delete -g ${resourceGroup().name} -n ${publicIPAddressName}' : ''
 @sys.description('DeployWindows only: how the Windows VM subnet is routed.')
-output windowsVmRouting string = !deployWindowsVM ? '' : useexistingvirtualNetwork && !winvmsubnetroutetable!.outputs.attached ? 'The Windows subnet ${existingWindowsSubnet} already had a route table (${winvmsubnetroutetable!.outputs.routeTableId}), which was kept: add a 0.0.0.0/0 route to ${scenarioOption == 'Active-Active' ? ilb!.outputs.frontendIP.privateIPAddress : opnSenseTwoNics!.outputs.trustedNicIP} (next hop Virtual appliance) to send its internet traffic through the firewall.' : 'The Windows subnet sends 0.0.0.0/0 to the firewall (route table ${winvmroutetablename})${addManagementRoute ? ', except traffic to ${managementSourcePrefix}, so RDP to its public IP works from there' : ': RDP to its public IP does not work (the replies would go through the firewall). Redeploy with ManagementSourceIP set to your IP, or use Azure Bastion'}.'
+output windowsVmRouting string = !deployWindowsVM ? '' : !attachWinRouteTable ? 'The Windows VM reaches the internet through its own public IP: the route table ${winvmroutetablename} (0.0.0.0/0 to ${winvmNextHop}) is not attached to its subnet. To route it through the firewall, redeploy with WindowsVMRouteThroughFirewall=true, or attach it by hand: az network vnet subnet update -g ${resourceGroup().name} --vnet-name ${virtualNetworkName} -n ${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname} --route-table ${winvmroutetablename}${useexistingvirtualNetwork ? '' : ' (a redeploy of this template without the option detaches it again)'}. RDP to its public IP then needs a route for your IP with next hop Internet, Azure Bastion, or an inbound DNAT through the firewalls.' : useexistingvirtualNetwork && !winvmsubnetroutetable!.outputs.attached ? 'WindowsVMRouteThroughFirewall: the Windows subnet ${existingWindowsSubnet} already had a route table (${winvmsubnetroutetable!.outputs.routeTableId}), which was kept: add a 0.0.0.0/0 route to ${winvmNextHop} (next hop Virtual appliance) to send its internet traffic through the firewall.' : 'WindowsVMRouteThroughFirewall: the Windows subnet sends 0.0.0.0/0 to the firewall (route table ${winvmroutetablename})${addManagementRoute ? ', except traffic to ${managementSourcePrefix}, so RDP to its public IP works from there' : ': RDP to its public IP does not work (the replies would go through the firewall). Redeploy with ManagementSourceIP set to your IP, or use Azure Bastion'}.'
 output trustedNextHopIP string = isActiveActive ? ilb!.outputs.frontendIP.privateIPAddress : scenarioOption == 'TwoNics' ? opnSenseTwoNics!.outputs.trustedNicIP : ''
 @sys.description('GatewayLoadBalancer only: frontend IP configuration ID to chain a consumer Standard LB frontend or VM public IP to (az network lb frontend-ip update --gateway-lb <id>).')
 output gatewayLoadBalancerFrontendId string = isGLB ? resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', gatewayLoadBalanceName, gatewayLoadBalanceFIPConfName) : ''
