@@ -17,7 +17,7 @@
 #     If another instance uploaded in between (HTTP 412), the local change is
 #     dropped and the newer blob is pulled: edit on one instance at a time.
 #   - Blob changed (new ETag) -> download, check it parses, keep this instance's
-#     hostname, install it as /conf/config.xml and apply it with rc.reload_all.
+#     hostname, install it as /conf/config.xml and apply it (apply_config).
 # Changes are compared without the <revision> block and the system hostname,
 # which differ between instances. Blob versioning on the storage account keeps
 # every uploaded config for rollback.
@@ -61,6 +61,35 @@ set_hostname() {
         !done && /<hostname>/ { sub(/<hostname>[^<]*<\/hostname>/, "<hostname>" h "</hostname>"); done = 1 }
         { print }
     ' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+}
+
+# Apply /conf/config.xml: the core and plugin reloads of rc.reload_all, without
+# its last step (rc.freebsd stop/start). That step restarts every FreeBSD rc
+# service, the Azure VM agent included, which leaves a Run Command or extension
+# operation in flight hanging (the VM stays "Updating"). Those services
+# (waagent, static ARP, Linux ABI) don't depend on config.xml.
+apply_config() {
+    /usr/local/bin/php <<'PHP'
+<?php
+require_once("config.inc");
+require_once("interfaces.inc");
+require_once("filter.inc");
+require_once("auth.inc");
+require_once("util.inc");
+require_once("system.inc");
+system_firmware_configure(true);
+system_trust_configure(true);
+system_login_configure(true);
+system_cron_configure(true);
+system_timezone_configure(true);
+system_hostname_configure(true);
+system_resolver_configure(true);
+interfaces_configure(true);
+system_routing_configure(true);
+filter_configure_sync(true);
+plugins_configure('local', true);
+plugins_configure('vpn', true);
+PHP
 }
 
 valid_config() {
@@ -134,8 +163,8 @@ pull() {
     install -m 0640 -o root -g wheel "$_new" "$CONFIG"
     save_state "$_etag" "$(norm_hash "$CONFIG")"
     log "Applying config from the blob (ETag ${_etag}); previous config saved as ${STATE}/previous.xml."
-    /usr/local/etc/rc.reload_all >/dev/null 2>&1 || log "WARNING: rc.reload_all returned an error."
-    # rc.reload_all may save the config again (migrations); record what it left.
+    apply_config >/dev/null 2>&1 || log "WARNING: applying the config returned an error."
+    # The reload may save the config again (migrations); record what it left.
     save_state "$_etag" "$(norm_hash "$CONFIG")"
 }
 
@@ -169,7 +198,7 @@ sync_once() {
 
 case "${1:-once}" in
     loop)
-        # rc.reload_all refuses to run while the system is booting: wait for it.
+        # Let the boot finish before the first reload.
         sleep 30
         while :; do
             sync_once
