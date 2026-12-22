@@ -21,7 +21,7 @@ OPNsense 26.7 on FreeBSD 15.1, a third scenario behind an Azure Gateway Load Bal
 - **`OpnSensePassword`** sets the root password at deployment time. In Active-Active it is also the HA sync password.
 - **`ManagementSourceIP`** restricts the WebGUI, SSH and the Windows VM's RDP to your IP.
 - **FreeBSD terms acceptance.** The deployment accepts the FreeBSD image terms itself (`AcceptFreeBSDTerms`, on by default).
-- **Availability zones** for the OPNsense VMs (`UseAvailabilityZones`).
+- **Availability zones** for the OPNsense VMs (`UseAvailabilityZones`). Pick the zones with `PrimaryZone` and `SecondaryZone` (defaults 1 and 2; zone pickers in the portal), for example when a zone has no capacity for the size (`ZonalAllocationFailed`).
 - **Azure Spot VMs** for labs (`UseSpotInstances`).
 - **More VM options:** OS disk type (`OsDiskType`), accelerated networking (`EnableAcceleratedNetworking`, needs a 4+ vCPU size), and tags for all resources or per resource type (`Tags`, `TagsByResource`).
 - **Public IP choice** (`PublicIPOption`): new or existing (`existingPublicIPId`). For TwoNics it can also be none, optionally with a [temporary public IP for the setup](README.md#no-public-ip) that is detached afterwards (`setupOnly`).
@@ -61,6 +61,7 @@ OPNsense 26.7 on FreeBSD 15.1, a third scenario behind an Azure Gateway Load Bal
 
 - Script arguments could shift when an optional value was empty, so TwoNics and the Active-Active Secondary always kept the default password.
 - The Custom Script extension's file download crashed on newer Python. The command now downloads and runs the script itself.
+- **Portal: the Networking step failed to load for Active-Active and Gateway Load Balancer** (`Failed to create element of type 'Microsoft.Network.PublicIpAddressCombo'`). The form now has one public IP picker for every scenario.
 - **Parallel deployments in one resource group.** A second OPNsense deployment started while the first was running failed with `DeploymentActive`, because both used the same subscription-level FreeBSD terms deployment names. The names now include the VM name.
 - **"VM Agent is unresponsive" after the reboot into OPNsense.** The Azure VM agent now keeps running under OPNsense and the VMs report *Ready*:
   - setuptools is installed for OPNsense's Python, without which the agent was never installed;
