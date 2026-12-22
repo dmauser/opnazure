@@ -123,12 +123,13 @@ jobs:
             EXTRA+=(OpnScriptURI="https://raw.githubusercontent.com/${{ github.repository }}/${SCRIPT_REF}/scripts/")
             echo "Scripts from: $SCRIPT_REF"
           fi
+          # Spot is never tested: the test subscription (Visual Studio/MSDN) can't create Spot VMs.
           az deployment group create -g "$RG" -n deployment-test \
             -f "$TEMPLATE" -p "@$PARAMETERS" \
             -p scenarioOption="$SCENARIO" existingvirtualNetwork="$VNET_MODE" \
                virtualMachineName="$VM_NAME" virtualNetworkName="$VNET" \
                existingUntrustedSubnetName="$UNTRUSTED_SUBNET" existingTrustedSubnetName="$TRUSTED_SUBNET" \
-               DeployWindows=false "${EXTRA[@]}" \
+               DeployWindows=false UseSpotInstances=false "${EXTRA[@]}" \
             --query properties.provisioningState -o tsv
 
       - name: Record the FreeBSD image version
