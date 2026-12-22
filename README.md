@@ -141,7 +141,7 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
 > [!WARNING]
 > With the default `ManagementSourceIP` of `*`, the WebGUI and the optional Windows VM's RDP (TCP 3389, on its own public IP) are reachable from **any** source. Set `ManagementSourceIP` to your public IP (for example `203.0.113.10/32`) to restrict them.
 
-**Active-Active details:** OPNsense answers the load balancers' health probes (TCP 443), the external load balancer's public IP is configured as a virtual IP for floating-IP rules, and the external load balancer has an example floating-IP rule for TCP 3389 plus an outbound SNAT rule for both firewalls.
+**Active-Active details:** OPNsense answers the load balancers' health probes (TCP 443), the external load balancer's public IP is configured as a virtual IP on the loopback interface for floating-IP rules, and the external load balancer has an example floating-IP rule for TCP 3389 plus an outbound SNAT rule for both firewalls. The firewalls NAT outbound traffic from the trusted subnet and the Windows VM subnet; for other subnets behind them (spokes), add a LAN pass rule, an outbound NAT rule (**Firewall › NAT › Source NAT**, interface WAN, translation *Interface address*) and a static route to the subnet through `LAN_GW` (**System › Routes › Configuration**).
 
 **GatewayLoadBalancer details:** the [Gateway Load Balancer](https://learn.microsoft.com/azure/load-balancer/gateway-overview) sends every packet for a chained frontend through one of the firewalls in VXLAN, and the firewall sends it back to the Gateway LB, which delivers it. Inbound and return traffic of a flow use the same firewall.
 
