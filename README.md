@@ -351,7 +351,15 @@ The template always deploys the `latest` version of the FreeBSD 15.1 image. If a
 - **Custom Script extension 1.x.** FreeBSD only supports the legacy `CustomScriptForLinux` 1.x extension, which does not run on Python 3.12 or later. FreeBSD 15.1 ships Python 3.11, so this works today; a future image with a newer Python will break deployments until Microsoft updates the extension. The weekly test watches for this; see [Custom Script extension broken](#custom-script-extension-broken).
 - The Azure Linux Agent is built from source (`WALinuxVersion`) because OPNsense does not ship it.
 - Run Command is the only VM extension that works after the setup, and only with `EnableRunCommand=true`. See [Run Command](#run-command).
-- **No MANA acceleration yet.** On hosts with the Microsoft Azure Network Adapter ([MANA](https://learn.microsoft.com/azure/virtual-network/accelerated-networking-mana-overview)), used by Intel v6 sizes such as `Standard_D4s_v6` and possibly by other sizes, FreeBSD's MANA driver crashes OPNsense at boot. The setup keeps that driver from loading (`devmatch_blocklist="if_mana"` in `/etc/rc.conf`), so with accelerated networking on a MANA host the firewall works through Azure's synthetic network interface, which Azure serves at near line rate. Mellanox hosts (for example AMD sizes such as `Standard_D4as_v5` and `Standard_D4as_v6`) use full accelerated networking.
+- **No MANA acceleration yet.** Some Azure hosts use the Microsoft Azure Network Adapter ([MANA](https://learn.microsoft.com/azure/virtual-network/accelerated-networking-mana-overview)): always for Intel v6 sizes such as `Standard_D4s_v6`, and depending on the host for other sizes such as Intel v5. On those hosts, FreeBSD's MANA driver crashes OPNsense 26.7.9 and later at every boot ([opnsense/src#375](https://github.com/opnsense/src/issues/375), tracked in [#122](https://github.com/dmauser/opnazure/issues/122)). New deployments keep that driver from loading (`devmatch_blocklist="if_mana"` in `/etc/rc.conf`). On a MANA host the firewall then works through Azure's synthetic network interface, which Azure serves at near line rate. Mellanox hosts (for example AMD sizes such as `Standard_D4as_v5` and `Standard_D4as_v6`) use full accelerated networking.
+
+  **Firewalls deployed before 2026-12-22** don't have that setting. They boot-loop on a MANA host after updating to OPNsense 26.7.9 or later, even with accelerated networking turned off. Before you update, keep the driver from attaching in either of these ways, then reboot:
+  - **Shell** (console or SSH, option 8): `sysrc devmatch_blocklist+=" if_mana"`. This is the same setting new deployments get, and it's tested on OPNsense.
+  - **WebGUI:** **System > Settings > Tunables**, add `hint.mana.0.disabled` with value `1`. This is tested on FreeBSD 15.1 but not yet on OPNsense.
+
+  A firewall that is already boot-looping can be recovered in either of these ways (not tested here):
+  - Stop (deallocate) and start the VM until Azure places it on a Mellanox host, then apply the setting.
+  - From the [serial console](https://learn.microsoft.com/troubleshoot/azure/virtual-machines/serial-console-overview), choose **Escape to loader prompt** in the boot menu, enter `set hint.mana.0.disabled=1`, then `boot`, then apply the setting.
 
 ## Development
 
