@@ -1096,6 +1096,16 @@
     </outbound>
   </nat>
   <gateways/>
+  <!-- INBOUND-DNAT-EXAMPLE-BEGIN: route the DNAT target through the trusted NIC, so the LAN SNAT rule applies -->
+  <staticroutes version="1.0.1">
+    <route uuid="39b14cde-cbb1-4e7a-898b-9fc57769eb73">
+      <network>ddd.ddd.ddd.ddd/32</network>
+      <gateway>LAN_GW</gateway>
+      <descr>Example inbound DNAT: reach the target through the trusted NIC</descr>
+      <enabled>1</enabled>
+    </route>
+  </staticroutes>
+  <!-- INBOUND-DNAT-EXAMPLE-END -->
   <virtualip>
     <vip>
       <type>single</type>
