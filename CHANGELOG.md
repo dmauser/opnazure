@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **OPNsense no longer boot-loops on MANA hosts.** With accelerated networking on a host with the Microsoft Azure Network Adapter (MANA, used by Intel v6 sizes such as `Standard_D4s_v6`), FreeBSD's MANA driver made OPNsense's kernel panic at every boot, although the deployment reported success. The setup now keeps that driver from loading, so the firewall uses Azure's synthetic network interface on those hosts. Mellanox hosts keep full accelerated networking. See [Known limitations](README.md#known-limitations).
+
 ## [2026.12] - 2026-12-22
 
 OPNsense 26.7 on FreeBSD 15.1, a third scenario behind an Azure Gateway Load Balancer, and a redesigned portal wizard with many more deployment choices.
