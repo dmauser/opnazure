@@ -337,6 +337,7 @@ elif [ "$ROLE" = "VMSS" ]; then
                 { print }
             ' shared-config.xml > /usr/local/etc/config.xml || die "Failed to install the shared config."
             log "Using the scale set's shared config from the config sync blob."
+            USING_SHARED_CONFIG=1
         else
             log "No shared config in the config sync blob yet: using the template; config sync seeds or pulls it after boot."
         fi
@@ -583,12 +584,19 @@ fi
 # ── WebGUI Certificate Renewal ────────────────────────────────────────────────
 # One-time boot hook: renews the self-signed WebGUI certificate after OPNsense
 # first boots, then removes itself so it does not run on subsequent reboots.
-log "Setting up one-time WebGUI certificate renewal hook..."
-cat > /usr/local/etc/rc.syshook.d/start/94-restartwebgui <<'EOL'
+# Not for a scale-set instance that installed with the shared config: it keeps
+# the shared certificate (a new one would differ from the blob, and config sync
+# would reload the whole config at its first check to undo it).
+if [ "${USING_SHARED_CONFIG:-0}" = 1 ]; then
+    log "Keeping the shared config's WebGUI certificate."
+else
+    log "Setting up one-time WebGUI certificate renewal hook..."
+    cat > /usr/local/etc/rc.syshook.d/start/94-restartwebgui <<'EOL'
 #!/bin/sh
 configctl webgui restart renew
 rm /usr/local/etc/rc.syshook.d/start/94-restartwebgui
 EOL
-chmod +x /usr/local/etc/rc.syshook.d/start/94-restartwebgui
+    chmod +x /usr/local/etc/rc.syshook.d/start/94-restartwebgui
+fi
 
 log "OPNsense provisioning complete. System will reboot in approximately 1 minute."
