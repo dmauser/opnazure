@@ -168,7 +168,7 @@ Get-AzMarketplaceTerms -Publisher 'freebsd' -Product 'freebsd-15_1' -Name '15_1-
   - **Run Command**, to run a command without signing in: `az vm run-command invoke -g <rg> -n GLB-TestApp-VM --command-id RunShellScript --scripts "systemctl status testapp"`.
   - To set or reset the password: `az vm user update -g <rg> -n GLB-TestApp-VM -u azureuser -p <new password>`.
   
-  The VM has no outbound internet access (the test VNet has no NAT), so `apt` doesn't work from it.
+  The VM reaches the internet through an outbound rule on its load balancer, from the test app's public IP. That traffic goes through the firewalls too (in on glbint, allowed by the glbint rule), so `apt` works while that rule is in place.
 - **Its address space:** set *Test application VNet address space* in the portal (shown under the checkbox), or pass `GLBTestAppVnetAddress=<CIDR>` (/8 to /29). The firewall rules don't depend on it.
 - **Opt out:** uncheck the box in the portal, or pass `DeployGLBTestApp=false`. The firewall pair is deployed alone, with no rules, ready for your own application.
 
