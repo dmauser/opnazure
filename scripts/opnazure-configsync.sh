@@ -68,11 +68,19 @@ valid_config() {
         /usr/local/bin/php -r 'exit(@simplexml_load_file($argv[1]) === false ? 1 : 0);' "$1"
 }
 
-# curl wrapper: prints the HTTP status; headers to $STATE/headers.
+# curl wrapper: prints the HTTP status (000 = no answer); headers to $STATE/headers.
+# HEAD must use -I: with -X HEAD curl waits for a body that never comes.
 blob_request() {
     _method="$1"; shift
-    curl -sS -m 60 -o "${STATE}/body" -D "${STATE}/headers" -w '%{http_code}' \
-        -X "$_method" -H "x-ms-version: ${API_VERSION}" "$@" "$BLOB_URL" 2>>"${STATE}/curl.err" || echo 000
+    if [ "$_method" = HEAD ]; then
+        set -- -I "$@"
+    else
+        set -- -X "$_method" "$@"
+    fi
+    : > "${STATE}/body"
+    _status=$(curl -sS -m 60 -o "${STATE}/body" -D "${STATE}/headers" -w '%{http_code}' \
+        -H "x-ms-version: ${API_VERSION}" "$@" "$BLOB_URL" 2>>"${STATE}/curl.err")
+    echo "${_status:-000}"
 }
 
 header_etag() {
