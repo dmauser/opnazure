@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "14567434358125444071"
+      "templateHash": "10334087362826860517"
     }
   },
   "parameters": {
@@ -264,6 +264,13 @@
         "description": "Only required in case of Deploying Windows VM. Windows Password (Used to login in Windows VM)."
       }
     },
+    "WindowsVMRouteThroughFirewall": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "DeployWindows only: attach the route table <virtualMachineName>-WinVM-RouteTable (0.0.0.0/0 to the firewall) to the Windows VM subnet, so the VM reaches the internet through the firewall. false (default): the route table is created but not attached, the VM uses its own public IP and RDP to it works from ManagementSourceIP. true: RDP to its public IP then works only from ManagementSourceIP (it gets a route straight to the internet) and not at all with '*': use Azure Bastion or an inbound DNAT through the firewalls. With an existing VNet, true changes existingWindowsSubnet (a route table it already has is kept)."
+      }
+    },
     "existingWindowsSubnet": {
       "type": "string",
       "defaultValue": "",
@@ -389,6 +396,9 @@
     "winvmName": "[format('{0}-WinVM', parameters('virtualMachineName'))]",
     "winvmnetworkSecurityGroupName": "[format('{0}-NSG', variables('winvmName'))]",
     "winvmpublicipName": "[format('{0}-PublicIP', variables('winvmName'))]",
+    "managementSourcePrefix": "[if(and(equals(length(split(parameters('ManagementSourceIP'), '.')), 4), not(contains(parameters('ManagementSourceIP'), '/'))), format('{0}/32', parameters('ManagementSourceIP')), parameters('ManagementSourceIP'))]",
+    "attachWinRouteTable": "[and(variables('deployWindowsVM'), parameters('WindowsVMRouteThroughFirewall'))]",
+    "addManagementRoute": "[and(variables('attachWinRouteTable'), not(equals(parameters('ManagementSourceIP'), '*')))]",
     "restrictManagement": "[not(equals(parameters('ManagementSourceIP'), '*'))]",
     "managementRules": "[if(variables('restrictManagement'), createArray(createObject('name', 'Allow-Management', 'properties', createObject('priority', 100, 'sourceAddressPrefix', parameters('ManagementSourceIP'), 'protocol', 'Tcp', 'destinationPortRanges', createArray('22', '443'), 'access', 'Allow', 'direction', 'Inbound', 'sourcePortRange', '*', 'destinationAddressPrefix', '*')), createObject('name', 'Allow-LB-Probes', 'properties', createObject('priority', 105, 'sourceAddressPrefix', 'AzureLoadBalancer', 'protocol', 'Tcp', 'destinationPortRange', '443', 'access', 'Allow', 'direction', 'Inbound', 'sourcePortRange', '*', 'destinationAddressPrefix', '*')), createObject('name', 'Deny-Management-Internet', 'properties', createObject('priority', 110, 'sourceAddressPrefix', 'Internet', 'protocol', 'Tcp', 'destinationPortRanges', createArray('22', '443'), 'access', 'Deny', 'direction', 'Inbound', 'sourcePortRange', '*', 'destinationAddressPrefix', '*'))), createArray())]"
   },
@@ -609,7 +619,7 @@
           "vnetName": {
             "value": "[parameters('virtualNetworkName')]"
           },
-          "subnets": "[if(variables('deployWindowsVM'), createObject('value', createArray(createObject('name', variables('untrustedSubnetName'), 'properties', createObject('addressPrefix', parameters('UntrustedSubnetCIDR'))), createObject('name', variables('trustedSubnetName'), 'properties', createObject('addressPrefix', parameters('TrustedSubnetCIDR'))), createObject('name', variables('windowsvmsubnetname'), 'properties', createObject('addressPrefix', parameters('DeployWindowsSubnet'))))), createObject('value', createArray(createObject('name', variables('untrustedSubnetName'), 'properties', createObject('addressPrefix', parameters('UntrustedSubnetCIDR'))), createObject('name', variables('trustedSubnetName'), 'properties', createObject('addressPrefix', parameters('TrustedSubnetCIDR'))))))]"
+          "subnets": "[if(variables('deployWindowsVM'), createObject('value', createArray(createObject('name', variables('untrustedSubnetName'), 'properties', createObject('addressPrefix', parameters('UntrustedSubnetCIDR'))), createObject('name', variables('trustedSubnetName'), 'properties', createObject('addressPrefix', parameters('TrustedSubnetCIDR'))), createObject('name', variables('windowsvmsubnetname'), 'properties', if(variables('attachWinRouteTable'), createObject('addressPrefix', parameters('DeployWindowsSubnet'), 'routeTable', createObject('id', reference(resourceId('Microsoft.Resources/deployments', variables('winvmroutetablename')), '2025-04-01').outputs.routetableID.value)), createObject('addressPrefix', parameters('DeployWindowsSubnet')))))), createObject('value', createArray(createObject('name', variables('untrustedSubnetName'), 'properties', createObject('addressPrefix', parameters('UntrustedSubnetCIDR'))), createObject('name', variables('trustedSubnetName'), 'properties', createObject('addressPrefix', parameters('TrustedSubnetCIDR'))))))]"
         },
         "template": {
           "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
@@ -673,7 +683,10 @@
             }
           }
         }
-      }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', variables('winvmroutetablename'))]"
+      ]
     },
     {
       "condition": "[variables('createPublicIP')]",
@@ -4145,12 +4158,7 @@
             }
           }
         }
-      },
-      "dependsOn": [
-        "[resourceId('Microsoft.Resources/deployments', variables('VMOPNsensePrimaryName'))]",
-        "[resourceId('Microsoft.Resources/deployments', variables('VMOPNsenseSecondaryName'))]",
-        "[resourceId('Microsoft.Resources/deployments', format('{0}-TwoNics', parameters('virtualMachineName')))]"
-      ]
+      }
     },
     {
       "condition": "[variables('deployWindowsVM')]",
@@ -4172,7 +4180,7 @@
           "properties": {
             "value": {
               "nextHopType": "VirtualAppliance",
-              "nextHopIpAddress": "[if(equals(parameters('scenarioOption'), 'Active-Active'), reference(resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName')), '2025-04-01').outputs.frontendIP.value.privateIPAddress, if(equals(parameters('scenarioOption'), 'TwoNics'), reference(resourceId('Microsoft.Resources/deployments', format('{0}-TwoNics', parameters('virtualMachineName'))), '2025-04-01').outputs.trustedNicIP.value, ''))]",
+              "nextHopIpAddress": "[if(not(variables('deployWindowsVM')), '', if(variables('isActiveActive'), reference(resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName')), '2025-04-01').outputs.frontendIP.value.privateIPAddress, reference(resourceId('Microsoft.Resources/deployments', format('{0}-TwoNics', parameters('virtualMachineName'))), '2025-04-01').outputs.trustedNicIP.value))]",
               "addressPrefix": "0.0.0.0/0"
             }
           }
@@ -4212,6 +4220,161 @@
         "[resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName'))]",
         "[resourceId('Microsoft.Resources/deployments', format('{0}-TwoNics', parameters('virtualMachineName')))]",
         "[resourceId('Microsoft.Resources/deployments', variables('winvmroutetablename'))]"
+      ]
+    },
+    {
+      "condition": "[variables('addManagementRoute')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('{0}-management', variables('winvmroutetablename'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "routetableName": {
+            "value": "[variables('winvmroutetablename')]"
+          },
+          "routeName": {
+            "value": "management"
+          },
+          "properties": {
+            "value": {
+              "nextHopType": "Internet",
+              "addressPrefix": "[variables('managementSourcePrefix')]"
+            }
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "12128720787495919723"
+            }
+          },
+          "parameters": {
+            "routetableName": {
+              "type": "string"
+            },
+            "routeName": {
+              "type": "string"
+            },
+            "properties": {
+              "type": "object"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Network/routeTables/routes",
+              "apiVersion": "2023-05-01",
+              "name": "[format('{0}/{1}', parameters('routetableName'), parameters('routeName'))]",
+              "properties": "[parameters('properties')]"
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', format('{0}-default', variables('winvmroutetablename')))]"
+      ]
+    },
+    {
+      "condition": "[and(variables('attachWinRouteTable'), variables('useexistingvirtualNetwork'))]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('{0}-subnet', variables('winvmroutetablename'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "subnetName": {
+            "value": "[format('{0}/{1}', parameters('virtualNetworkName'), parameters('existingWindowsSubnet'))]"
+          },
+          "subnetProperties": {
+            "value": "[reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingWindowsSubnet'), variables('windowsvmsubnetname'))), '/')[0], split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingWindowsSubnet'), variables('windowsvmsubnetname'))), '/')[1]), '2023-05-01')]"
+          },
+          "routeTableId": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', variables('winvmroutetablename')), '2025-04-01').outputs.routetableID.value]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "5055214180916227070"
+            }
+          },
+          "parameters": {
+            "subnetName": {
+              "type": "string",
+              "metadata": {
+                "description": "Subnet name as <vnet>/<subnet>."
+              }
+            },
+            "subnetProperties": {
+              "type": "object",
+              "metadata": {
+                "description": "Current properties of the subnet (existing resource .properties)."
+              }
+            },
+            "routeTableId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the route table to attach."
+              }
+            }
+          },
+          "variables": {
+            "readOnlyProperties": [
+              "provisioningState",
+              "ipConfigurations",
+              "ipConfigurationProfiles",
+              "privateEndpoints",
+              "resourceNavigationLinks",
+              "serviceAssociationLinks",
+              "purpose"
+            ],
+            "writableProperties": "[toObject(filter(items(parameters('subnetProperties')), lambda('p', not(contains(variables('readOnlyProperties'), lambdaVariables('p').key)))), lambda('p', lambdaVariables('p').key), lambda('p', lambdaVariables('p').value))]",
+            "hasOtherRouteTable": "[and(contains(parameters('subnetProperties'), 'routeTable'), not(equals(toLower(parameters('subnetProperties').routeTable.id), toLower(parameters('routeTableId')))))]"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Network/virtualNetworks/subnets",
+              "apiVersion": "2023-05-01",
+              "name": "[parameters('subnetName')]",
+              "properties": "[union(variables('writableProperties'), createObject('routeTable', if(variables('hasOtherRouteTable'), parameters('subnetProperties').routeTable, createObject('id', parameters('routeTableId')))))]"
+            }
+          ],
+          "outputs": {
+            "attached": {
+              "type": "bool",
+              "metadata": {
+                "description": "True when the subnet uses the given route table (false: it kept its own)."
+              },
+              "value": "[not(variables('hasOtherRouteTable'))]"
+            },
+            "routeTableId": {
+              "type": "string",
+              "metadata": {
+                "description": "Route table the subnet uses after the deployment."
+              },
+              "value": "[if(variables('hasOtherRouteTable'), parameters('subnetProperties').routeTable.id, parameters('routeTableId'))]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', variables('winvmroutetablename'))]",
+        "[resourceId('Microsoft.Resources/deployments', format('{0}-management', variables('winvmroutetablename')))]",
+        "[resourceId('Microsoft.Resources/deployments', format('{0}-default', variables('winvmroutetablename')))]"
       ]
     },
     {
@@ -4515,7 +4678,10 @@
         "[resourceId('Microsoft.Resources/deployments', variables('VMOPNsensePrimaryName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('VMOPNsenseSecondaryName'))]",
         "[resourceId('Microsoft.Resources/deployments', format('{0}-TwoNics', parameters('virtualMachineName')))]",
-        "[resourceId('Microsoft.Resources/deployments', variables('winvmpublicipName'))]"
+        "[resourceId('Microsoft.Resources/deployments', variables('winvmpublicipName'))]",
+        "[resourceId('Microsoft.Resources/deployments', format('{0}-management', variables('winvmroutetablename')))]",
+        "[resourceId('Microsoft.Resources/deployments', format('{0}-default', variables('winvmroutetablename')))]",
+        "[resourceId('Microsoft.Resources/deployments', format('{0}-subnet', variables('winvmroutetablename')))]"
       ]
     }
   ],
@@ -4548,6 +4714,13 @@
         "description": "PublicIPOption setupOnly only: the setup public IP is detached from the firewall but still exists (and is billed). Delete it with this command."
       },
       "value": "[if(variables('setupOnlyPublicIP'), format('az network public-ip delete -g {0} -n {1}', resourceGroup().name, variables('publicIPAddressName')), '')]"
+    },
+    "windowsVmRouting": {
+      "type": "string",
+      "metadata": {
+        "description": "DeployWindows only: how the Windows VM subnet is routed."
+      },
+      "value": "[if(not(variables('deployWindowsVM')), '', if(not(variables('attachWinRouteTable')), format('The Windows VM reaches the internet through its own public IP: the route table {0} (0.0.0.0/0 to {1}) is not attached to its subnet. To route it through the firewall, redeploy with WindowsVMRouteThroughFirewall=true, or attach it by hand: az network vnet subnet update -g {2} --vnet-name {3} -n {4} --route-table {5}{6}. RDP to its public IP then needs a route for your IP with next hop Internet, Azure Bastion, or an inbound DNAT through the firewalls.', variables('winvmroutetablename'), if(not(variables('deployWindowsVM')), '', if(variables('isActiveActive'), reference(resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName')), '2025-04-01').outputs.frontendIP.value.privateIPAddress, reference(resourceId('Microsoft.Resources/deployments', format('{0}-TwoNics', parameters('virtualMachineName'))), '2025-04-01').outputs.trustedNicIP.value)), resourceGroup().name, parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingWindowsSubnet'), variables('windowsvmsubnetname')), variables('winvmroutetablename'), if(variables('useexistingvirtualNetwork'), '', ' (a redeploy of this template without the option detaches it again)')), if(and(variables('useexistingvirtualNetwork'), not(reference(resourceId('Microsoft.Resources/deployments', format('{0}-subnet', variables('winvmroutetablename'))), '2025-04-01').outputs.attached.value)), format('WindowsVMRouteThroughFirewall: the Windows subnet {0} already had a route table ({1}), which was kept: add a 0.0.0.0/0 route to {2} (next hop Virtual appliance) to send its internet traffic through the firewall.', parameters('existingWindowsSubnet'), reference(resourceId('Microsoft.Resources/deployments', format('{0}-subnet', variables('winvmroutetablename'))), '2025-04-01').outputs.routeTableId.value, if(not(variables('deployWindowsVM')), '', if(variables('isActiveActive'), reference(resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName')), '2025-04-01').outputs.frontendIP.value.privateIPAddress, reference(resourceId('Microsoft.Resources/deployments', format('{0}-TwoNics', parameters('virtualMachineName'))), '2025-04-01').outputs.trustedNicIP.value))), format('WindowsVMRouteThroughFirewall: the Windows subnet sends 0.0.0.0/0 to the firewall (route table {0}){1}.', variables('winvmroutetablename'), if(variables('addManagementRoute'), format(', except traffic to {0}, so RDP to its public IP works from there', variables('managementSourcePrefix')), ': RDP to its public IP does not work (the replies would go through the firewall). Redeploy with ManagementSourceIP set to your IP, or use Azure Bastion')))))]"
     },
     "trustedNextHopIP": {
       "type": "string",
