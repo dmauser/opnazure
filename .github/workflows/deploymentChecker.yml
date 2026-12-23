@@ -15,6 +15,8 @@ name: Deployment Checker
 # on another branch with: gh workflow run deploymentChecker.yml --ref <branch>
 
 on:
+  pull_request: # TEMPORARY, removed before merge
+    branches: [dev]
   workflow_dispatch:
     inputs:
       scenario:
@@ -46,7 +48,7 @@ jobs:
     steps:
       - id: m
         env:
-          SCENARIO: ${{ inputs.scenario || 'all' }}
+          SCENARIO: ${{ inputs.scenario || 'GatewayLoadBalancer' }}
           VNET: ${{ inputs.vnet || 'both' }}
         run: |
           if [ "$SCENARIO" = all ]; then s='["TwoNics","Active-Active","Active-Active-ScaleSet","GatewayLoadBalancer"]'; else s="[\"$SCENARIO\"]"; fi
@@ -73,5 +75,5 @@ jobs:
       script-ref: ${{ github.head_ref || github.ref_name }}
       rg-prefix: opnazure-check
       purpose-tag: opnazure-ci-test
-      enable-run-command: ${{ inputs.run-command != false }}
+      enable-run-command: true
     secrets: inherit
