@@ -1040,7 +1040,7 @@
       <type>single</type>
       <subnet_bits>32</subnet_bits>
       <mode>ipalias</mode>
-      <interface>wan</interface>
+      <interface>lo0</interface>
       <descr>ELB-IP</descr>
       <subnet>www.www.www.www</subnet>
     </vip>
