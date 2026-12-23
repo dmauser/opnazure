@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "10334087362826860517"
+      "templateHash": "3411228753924880526"
     }
   },
   "parameters": {
@@ -307,6 +307,36 @@
         "description": "Source allowed to reach the OPNsense WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the optional Windows VM: a public IP or CIDR, for example 203.0.113.10/32. '*' (default) allows any source."
       }
     },
+    "InboundDNATTargetIP": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Active-Active only: private IP of a server behind the firewalls (for example the Windows VM) for the example inbound DNAT. Each firewall then forwards the external load balancer's floating-IP rule (TCP 3389) to this IP and SNATs it to its own trusted (LAN) address, so the reply returns to the firewall that took the flow, whichever one the load balancer picked; the server sees the firewall's IP as the source. Empty (default) = no DNAT rule."
+      }
+    },
+    "UseScaleSet": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Active-Active only: deploy the firewalls as a Flexible virtual machine scale set of identical instances instead of the Primary/Secondary pair. No CARP/pfsync/HA sync: the internal LB keeps internal flows symmetric, InboundDNATTargetIP's SNAT keeps inbound flows symmetric, and every instance keeps its config in step through a blob in a storage account the template creates. WebGUI: https://<public IP>:50443 and up, one port per instance."
+      }
+    },
+    "ScaleSetInstanceCount": {
+      "type": "int",
+      "defaultValue": 2,
+      "minValue": 1,
+      "maxValue": 100,
+      "metadata": {
+        "description": "UseScaleSet only: number of OPNsense instances (1-100). Change it and redeploy to scale; each new instance installs OPNsense on first boot (about 10 minutes) and then pulls the shared config."
+      }
+    },
+    "ConfigSyncSasExpiry": {
+      "type": "string",
+      "defaultValue": "[dateTimeAdd(utcNow(), 'P5Y')]",
+      "metadata": {
+        "description": "UseScaleSet only: expiry of the SAS token the instances use for the config-sync blob (ISO 8601). Default: 5 years from the deployment. Redeploy before it expires."
+      }
+    },
     "Location": {
       "type": "string",
       "defaultValue": "[resourceGroup().location]"
@@ -340,7 +370,9 @@
       "Microsoft.Network/loadBalancers",
       "Microsoft.Network/networkSecurityGroups",
       "Microsoft.Network/virtualNetworks",
-      "Microsoft.Network/routeTables"
+      "Microsoft.Network/routeTables",
+      "Microsoft.Compute/virtualMachineScaleSets",
+      "Microsoft.Storage/storageAccounts"
     ],
     "defaultTags": {
       "deployedBy": "opnazure",
@@ -383,6 +415,15 @@
     "isActiveActive": "[equals(parameters('scenarioOption'), 'Active-Active')]",
     "isGLB": "[equals(parameters('scenarioOption'), 'GatewayLoadBalancer')]",
     "isHAPair": "[or(variables('isActiveActive'), variables('isGLB'))]",
+    "useScaleSet": "[and(variables('isActiveActive'), parameters('UseScaleSet'))]",
+    "useVMPair": "[and(variables('isHAPair'), not(variables('useScaleSet')))]",
+    "scaleSetName": "[format('{0}-VMSS', parameters('virtualMachineName'))]",
+    "externalLoadBalanceWebGuiBAPName": "WebGUI",
+    "externalLoadBalanceNatRuleScaleSetName": "WebGUI",
+    "scaleSetWebGuiPortStart": 50443,
+    "scaleSetWebGuiPortEnd": "[add(variables('scaleSetWebGuiPortStart'), 99)]",
+    "configSyncStorageName": "[take(format('opncfg{0}', uniqueString(resourceGroup().id, parameters('virtualMachineName'))), 24)]",
+    "configSyncContainerName": "opnsense-config",
     "deployWindowsVM": "[and(parameters('DeployWindows'), not(variables('isGLB')))]",
     "deployGLBTestApp": "[and(variables('isGLB'), parameters('DeployGLBTestApp'))]",
     "gatewayLoadBalanceName": "[format('{0}-Gateway-LB', parameters('virtualMachineName'))]",
@@ -829,6 +870,49 @@
       }
     },
     {
+      "condition": "[and(not(empty(parameters('InboundDNATTargetIP'))), not(variables('isActiveActive')))]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "check-inbound-dnat-target",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "message": {
+            "value": "[format('InboundDNATTargetIP \"{0}\": the example inbound DNAT is only supported with Active-Active (scenarioOption is {1}).', parameters('InboundDNATTargetIP'), parameters('scenarioOption'))]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "8355019392888344088"
+            }
+          },
+          "parameters": {
+            "message": {
+              "type": "string",
+              "allowedValues": [
+                "unsupported parameter combination"
+              ]
+            }
+          },
+          "resources": [],
+          "outputs": {
+            "message": {
+              "type": "string",
+              "value": "[parameters('message')]"
+            }
+          }
+        }
+      }
+    },
+    {
       "condition": "[and(variables('useExistingPublicIP'), not(equals(length(split(parameters('existingPublicIPId'), '/')), 9)))]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
@@ -903,40 +987,9 @@
               }
             ]
           },
-          "backendAddressPools": {
-            "value": [
-              {
-                "name": "[variables('externalLoadBalanceBAPName')]"
-              }
-            ]
-          },
+          "backendAddressPools": "[if(variables('useScaleSet'), createObject('value', createArray(createObject('name', variables('externalLoadBalanceBAPName')), createObject('name', variables('externalLoadBalanceWebGuiBAPName')))), createObject('value', createArray(createObject('name', variables('externalLoadBalanceBAPName')))))]",
           "loadBalancingRules": "[if(variables('isGLB'), createObject('value', createArray()), createObject('value', createArray(createObject('name', variables('externalLoadBalancingRuleName'), 'properties', createObject('frontendPort', 3389, 'backendPort', 3389, 'enableFloatingIP', true(), 'protocol', 'Tcp', 'frontendIPConfiguration', createObject('id', resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', variables('externalLoadBalanceName'), variables('externalLoadBalanceFIPConfName'))), 'disableOutboundSnat', true(), 'backendAddressPool', createObject('id', resourceId('Microsoft.Network/loadBalancers/backendAddressPools', variables('externalLoadBalanceName'), variables('externalLoadBalanceBAPName'))), 'backendAddressPools', createArray(createObject('id', resourceId('Microsoft.Network/loadBalancers/backendAddressPools', variables('externalLoadBalanceName'), variables('externalLoadBalanceBAPName')))), 'probe', createObject('id', resourceId('Microsoft.Network/loadBalancers/probes', variables('externalLoadBalanceName'), variables('externalLoadBalanceProbeName'))))))))]",
-          "inboundNatRules": {
-            "value": [
-              {
-                "name": "[variables('externalLoadBalanceNatRuleName1')]",
-                "properties": {
-                  "frontendPort": 50443,
-                  "backendPort": 443,
-                  "protocol": "Tcp",
-                  "frontendIPConfiguration": {
-                    "id": "[resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', variables('externalLoadBalanceName'), variables('externalLoadBalanceFIPConfName'))]"
-                  }
-                }
-              },
-              {
-                "name": "[variables('externalLoadBalanceNatRuleName2')]",
-                "properties": {
-                  "frontendPort": 50444,
-                  "backendPort": 443,
-                  "protocol": "Tcp",
-                  "frontendIPConfiguration": {
-                    "id": "[resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', variables('externalLoadBalanceName'), variables('externalLoadBalanceFIPConfName'))]"
-                  }
-                }
-              }
-            ]
-          },
+          "inboundNatRules": "[if(variables('useScaleSet'), createObject('value', createArray(createObject('name', variables('externalLoadBalanceNatRuleScaleSetName'), 'properties', createObject('frontendPortRangeStart', variables('scaleSetWebGuiPortStart'), 'frontendPortRangeEnd', variables('scaleSetWebGuiPortEnd'), 'backendPort', 443, 'protocol', 'Tcp', 'frontendIPConfiguration', createObject('id', resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', variables('externalLoadBalanceName'), variables('externalLoadBalanceFIPConfName'))), 'backendAddressPool', createObject('id', resourceId('Microsoft.Network/loadBalancers/backendAddressPools', variables('externalLoadBalanceName'), variables('externalLoadBalanceWebGuiBAPName'))))))), createObject('value', createArray(createObject('name', variables('externalLoadBalanceNatRuleName1'), 'properties', createObject('frontendPort', 50443, 'backendPort', 443, 'protocol', 'Tcp', 'frontendIPConfiguration', createObject('id', resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', variables('externalLoadBalanceName'), variables('externalLoadBalanceFIPConfName'))))), createObject('name', variables('externalLoadBalanceNatRuleName2'), 'properties', createObject('frontendPort', 50444, 'backendPort', 443, 'protocol', 'Tcp', 'frontendIPConfiguration', createObject('id', resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', variables('externalLoadBalanceName'), variables('externalLoadBalanceFIPConfName'))))))))]",
           "probe": {
             "value": [
               {
@@ -1861,7 +1914,7 @@
       ]
     },
     {
-      "condition": "[variables('isHAPair')]",
+      "condition": "[variables('useVMPair')]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "[variables('VMOPNsenseSecondaryName')]",
@@ -1897,7 +1950,8 @@
               "opnSenseSecondarytrustedNicIP": "",
               "LocalIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.secondaryTrustedIP.value, '')]",
               "GLBIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.glbFrontendIP.value, '')]",
-              "GLBTestApp": "[if(variables('deployGLBTestApp'), '1', '0')]"
+              "GLBTestApp": "[if(variables('deployGLBTestApp'), '1', '0')]",
+              "InboundDNATTarget": "[if(variables('isActiveActive'), parameters('InboundDNATTargetIP'), '')]"
             }
           },
           "OpnSensePasswordB64": {
@@ -1952,7 +2006,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "13530672393515215287"
+              "templateHash": "5257939556417759584"
             }
           },
           "parameters": {
@@ -2074,7 +2128,12 @@
             "glbScriptArgs": "[if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\" \"{2}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBTestApp'), '0')))]",
             "runCommandOff": "[equals(coalesce(tryGet(parameters('ShellScriptObj'), 'RunCommand'), '1'), '0')]",
             "configUri": "[coalesce(tryGet(parameters('ShellScriptObj'), 'OpnConfigURI'), '')]",
-            "extraScriptArgs": "[if(or(or(not(empty(variables('glbScriptArgs'))), not(empty(variables('configUri')))), variables('runCommandOff')), format('{0}{1}{2}', if(empty(variables('glbScriptArgs')), ' \"\" \"\" \"\"', variables('glbScriptArgs')), if(and(empty(variables('configUri')), not(variables('runCommandOff'))), '', format(' \"{0}\"', variables('configUri'))), if(variables('runCommandOff'), ' \"0\"', '')), '')]"
+            "inboundDnatTarget": "[coalesce(tryGet(parameters('ShellScriptObj'), 'InboundDNATTarget'), '')]",
+            "passArg15": "[not(empty(variables('inboundDnatTarget')))]",
+            "passArg14": "[or(variables('runCommandOff'), variables('passArg15'))]",
+            "passArg13": "[or(not(empty(variables('configUri'))), variables('passArg14'))]",
+            "passArg10": "[or(not(empty(variables('glbScriptArgs'))), variables('passArg13'))]",
+            "extraScriptArgs": "[format('{0}{1}{2}{3}', if(variables('passArg10'), if(empty(variables('glbScriptArgs')), ' \"\" \"\" \"\"', variables('glbScriptArgs')), ''), if(variables('passArg13'), format(' \"{0}\"', variables('configUri')), ''), if(variables('passArg14'), format(' \"{0}\"', if(variables('runCommandOff'), '0', '1')), ''), if(variables('passArg15'), format(' \"{0}\"', variables('inboundDnatTarget')), ''))]"
           },
           "resources": [
             {
@@ -2488,7 +2547,7 @@
       ]
     },
     {
-      "condition": "[variables('isHAPair')]",
+      "condition": "[variables('useVMPair')]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "[variables('VMOPNsensePrimaryName')]",
@@ -2521,10 +2580,11 @@
               "TrustedSubnetName": "[format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName')))]",
               "WindowsSubnetName": "[if(variables('deployWindowsVM'), format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingWindowsSubnet'), variables('windowsvmsubnetname'))), '')]",
               "publicIPAddress": "[if(variables('createPublicIP'), reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value, if(variables('useExistingPublicIP'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('existingPublicIPParts')[2], variables('existingPublicIPParts')[4]), 'Microsoft.Network/publicIPAddresses', variables('existingPublicIPParts')[8]), '2023-05-01').ipAddress, ''))]",
-              "opnSenseSecondarytrustedNicIP": "[if(variables('isHAPair'), reference(resourceId('Microsoft.Resources/deployments', variables('VMOPNsenseSecondaryName')), '2025-04-01').outputs.trustedNicIP.value, '')]",
+              "opnSenseSecondarytrustedNicIP": "[if(variables('useVMPair'), reference(resourceId('Microsoft.Resources/deployments', variables('VMOPNsenseSecondaryName')), '2025-04-01').outputs.trustedNicIP.value, '')]",
               "LocalIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.primaryTrustedIP.value, '')]",
               "GLBIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.glbFrontendIP.value, '')]",
-              "GLBTestApp": "[if(variables('deployGLBTestApp'), '1', '0')]"
+              "GLBTestApp": "[if(variables('deployGLBTestApp'), '1', '0')]",
+              "InboundDNATTarget": "[if(variables('isActiveActive'), parameters('InboundDNATTargetIP'), '')]"
             }
           },
           "OpnSensePasswordB64": {
@@ -2579,7 +2639,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "13530672393515215287"
+              "templateHash": "5257939556417759584"
             }
           },
           "parameters": {
@@ -2701,7 +2761,12 @@
             "glbScriptArgs": "[if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\" \"{2}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBTestApp'), '0')))]",
             "runCommandOff": "[equals(coalesce(tryGet(parameters('ShellScriptObj'), 'RunCommand'), '1'), '0')]",
             "configUri": "[coalesce(tryGet(parameters('ShellScriptObj'), 'OpnConfigURI'), '')]",
-            "extraScriptArgs": "[if(or(or(not(empty(variables('glbScriptArgs'))), not(empty(variables('configUri')))), variables('runCommandOff')), format('{0}{1}{2}', if(empty(variables('glbScriptArgs')), ' \"\" \"\" \"\"', variables('glbScriptArgs')), if(and(empty(variables('configUri')), not(variables('runCommandOff'))), '', format(' \"{0}\"', variables('configUri'))), if(variables('runCommandOff'), ' \"0\"', '')), '')]"
+            "inboundDnatTarget": "[coalesce(tryGet(parameters('ShellScriptObj'), 'InboundDNATTarget'), '')]",
+            "passArg15": "[not(empty(variables('inboundDnatTarget')))]",
+            "passArg14": "[or(variables('runCommandOff'), variables('passArg15'))]",
+            "passArg13": "[or(not(empty(variables('configUri'))), variables('passArg14'))]",
+            "passArg10": "[or(not(empty(variables('glbScriptArgs'))), variables('passArg13'))]",
+            "extraScriptArgs": "[format('{0}{1}{2}{3}', if(variables('passArg10'), if(empty(variables('glbScriptArgs')), ' \"\" \"\" \"\"', variables('glbScriptArgs')), ''), if(variables('passArg13'), format(' \"{0}\"', variables('configUri')), ''), if(variables('passArg14'), format(' \"{0}\"', if(variables('runCommandOff'), '0', '1')), ''), if(variables('passArg15'), format(' \"{0}\"', variables('inboundDnatTarget')), ''))]"
           },
           "resources": [
             {
@@ -3116,6 +3181,494 @@
       ]
     },
     {
+      "condition": "[variables('useScaleSet')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('{0}-ConfigSync', parameters('virtualMachineName'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "storageAccountName": {
+            "value": "[variables('configSyncStorageName')]"
+          },
+          "containerName": {
+            "value": "[variables('configSyncContainerName')]"
+          },
+          "Location": {
+            "value": "[parameters('Location')]"
+          },
+          "tags": {
+            "value": "[variables('tagsByType')['Microsoft.Storage/storageAccounts']]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "16486033680062280007"
+            }
+          },
+          "parameters": {
+            "storageAccountName": {
+              "type": "string"
+            },
+            "containerName": {
+              "type": "string",
+              "defaultValue": "opnsense-config"
+            },
+            "Location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]"
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags for the storage account."
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Storage/storageAccounts",
+              "apiVersion": "2023-05-01",
+              "name": "[parameters('storageAccountName')]",
+              "location": "[parameters('Location')]",
+              "tags": "[parameters('tags')]",
+              "sku": {
+                "name": "Standard_LRS"
+              },
+              "kind": "StorageV2",
+              "properties": {
+                "minimumTlsVersion": "TLS1_2",
+                "supportsHttpsTrafficOnly": true,
+                "allowBlobPublicAccess": false,
+                "allowSharedKeyAccess": true,
+                "accessTier": "Hot"
+              }
+            },
+            {
+              "type": "Microsoft.Storage/storageAccounts/blobServices",
+              "apiVersion": "2023-05-01",
+              "name": "[format('{0}/{1}', parameters('storageAccountName'), 'default')]",
+              "properties": {
+                "isVersioningEnabled": true
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+              "apiVersion": "2023-05-01",
+              "name": "[format('{0}/{1}/{2}', parameters('storageAccountName'), 'default', parameters('containerName'))]",
+              "properties": {
+                "publicAccess": "None"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices', parameters('storageAccountName'), 'default')]"
+              ]
+            }
+          ],
+          "outputs": {
+            "storageAccountName": {
+              "type": "string",
+              "value": "[parameters('storageAccountName')]"
+            },
+            "containerName": {
+              "type": "string",
+              "value": "[parameters('containerName')]"
+            },
+            "containerUrl": {
+              "type": "string",
+              "value": "[format('{0}{1}', reference(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), '2023-05-01').primaryEndpoints.blob, parameters('containerName'))]"
+            }
+          }
+        }
+      }
+    },
+    {
+      "condition": "[variables('useScaleSet')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[variables('scaleSetName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "vmssName": {
+            "value": "[variables('scaleSetName')]"
+          },
+          "instanceCount": {
+            "value": "[parameters('ScaleSetInstanceCount')]"
+          },
+          "virtualMachineSize": {
+            "value": "[variables('firewallVmSize')]"
+          },
+          "computerNamePrefix": {
+            "value": "[take(parameters('virtualMachineName'), 9)]"
+          },
+          "tagsByType": {
+            "value": "[variables('tagsByType')]"
+          },
+          "osDiskType": {
+            "value": "[parameters('OsDiskType')]"
+          },
+          "acceleratedNetworking": {
+            "value": "[parameters('EnableAcceleratedNetworking')]"
+          },
+          "Location": {
+            "value": "[parameters('Location')]"
+          },
+          "ShellScriptObj": {
+            "value": {
+              "OpnScriptURI": "[parameters('OpnScriptURI')]",
+              "OpnConfigURI": "[parameters('OpnConfigURI')]",
+              "OpnVersion": "[parameters('OpnVersion')]",
+              "WALinuxVersion": "[parameters('WALinuxVersion')]",
+              "RunCommand": "[if(parameters('EnableRunCommand'), '1', '0')]",
+              "TrustedSubnetName": "[variables('trustedSubnetFullName')]",
+              "WindowsSubnetName": "[if(variables('deployWindowsVM'), format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingWindowsSubnet'), variables('windowsvmsubnetname'))), '')]",
+              "publicIPAddress": "[if(variables('createPublicIP'), reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value, if(variables('useExistingPublicIP'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('existingPublicIPParts')[2], variables('existingPublicIPParts')[4]), 'Microsoft.Network/publicIPAddresses', variables('existingPublicIPParts')[8]), '2023-05-01').ipAddress, ''))]",
+              "InboundDNATTarget": "[parameters('InboundDNATTargetIP')]"
+            }
+          },
+          "OpnSensePasswordB64": {
+            "value": "[variables('OpnSensePasswordB64')]"
+          },
+          "configSyncStorageAccountName": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', format('{0}-ConfigSync', parameters('virtualMachineName'))), '2025-04-01').outputs.storageAccountName.value]"
+          },
+          "configSyncContainerName": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', format('{0}-ConfigSync', parameters('virtualMachineName'))), '2025-04-01').outputs.containerName.value]"
+          },
+          "configSyncSasExpiry": {
+            "value": "[parameters('ConfigSyncSasExpiry')]"
+          },
+          "OPNScriptURI": {
+            "value": "[parameters('OpnScriptURI')]"
+          },
+          "ShellScriptName": {
+            "value": "[parameters('ShellScriptName')]"
+          },
+          "TempPassword": {
+            "value": "[parameters('TempPassword')]"
+          },
+          "TempUsername": {
+            "value": "[variables('TempUsername')]"
+          },
+          "freebsdImage": {
+            "value": "[variables('freebsdImage')]"
+          },
+          "trustedSubnetId": {
+            "value": "[resourceId('Microsoft.Network/virtualNetworks/subnets', split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName'))), '/')[0], split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingTrustedSubnetName'), variables('trustedSubnetName'))), '/')[1])]"
+          },
+          "untrustedSubnetId": {
+            "value": "[resourceId('Microsoft.Network/virtualNetworks/subnets', split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingUntrustedSubnetName'), variables('untrustedSubnetName'))), '/')[0], split(format('{0}/{1}', parameters('virtualNetworkName'), if(variables('useexistingvirtualNetwork'), parameters('existingUntrustedSubnetName'), variables('untrustedSubnetName'))), '/')[1])]"
+          },
+          "useZones": {
+            "value": "[parameters('UseAvailabilityZones')]"
+          },
+          "useSpot": {
+            "value": "[parameters('UseSpotInstances')]"
+          },
+          "nsgId": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', variables('networkSecurityGroupName')), '2025-04-01').outputs.nsgID.value]"
+          },
+          "externalBackendPoolIds": {
+            "value": [
+              "[reference(resourceId('Microsoft.Resources/deployments', variables('externalLoadBalanceName')), '2025-04-01').outputs.backendAddressPools.value[0].id]",
+              "[reference(resourceId('Microsoft.Resources/deployments', variables('externalLoadBalanceName')), '2025-04-01').outputs.backendAddressPools.value[1].id]"
+            ]
+          },
+          "internalBackendPoolId": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName')), '2025-04-01').outputs.backendAddressPools.value[0].id]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "10498013705873766027"
+            }
+          },
+          "parameters": {
+            "vmssName": {
+              "type": "string"
+            },
+            "instanceCount": {
+              "type": "int",
+              "defaultValue": 2,
+              "minValue": 1
+            },
+            "virtualMachineSize": {
+              "type": "string"
+            },
+            "computerNamePrefix": {
+              "type": "string",
+              "metadata": {
+                "description": "Computer name prefix of the instances (Azure appends 6 characters)."
+              }
+            },
+            "untrustedSubnetId": {
+              "type": "string"
+            },
+            "trustedSubnetId": {
+              "type": "string"
+            },
+            "nsgId": {
+              "type": "string",
+              "defaultValue": ""
+            },
+            "externalBackendPoolIds": {
+              "type": "array",
+              "metadata": {
+                "description": "External LB backend pools of the untrusted NIC (traffic pool and WebGUI NAT pool)."
+              }
+            },
+            "internalBackendPoolId": {
+              "type": "string"
+            },
+            "TempUsername": {
+              "type": "string"
+            },
+            "TempPassword": {
+              "type": "securestring"
+            },
+            "OPNScriptURI": {
+              "type": "string"
+            },
+            "ShellScriptName": {
+              "type": "string"
+            },
+            "ShellScriptObj": {
+              "type": "object"
+            },
+            "OpnSensePasswordB64": {
+              "type": "securestring",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Base64 of the OPNsense root password (script argument 9)."
+              }
+            },
+            "configSyncStorageAccountName": {
+              "type": "string",
+              "metadata": {
+                "description": "Config-sync storage account and container (modules/storage/configsync.bicep)."
+              }
+            },
+            "configSyncContainerName": {
+              "type": "string"
+            },
+            "configSyncSasExpiry": {
+              "type": "string",
+              "metadata": {
+                "description": "Expiry of the config-sync SAS token (ISO 8601)."
+              }
+            },
+            "freebsdImage": {
+              "type": "object"
+            },
+            "Location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]"
+            },
+            "useZones": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "Spread the instances over availability zones 1-3."
+              }
+            },
+            "useSpot": {
+              "type": "bool",
+              "defaultValue": false
+            },
+            "tagsByType": {
+              "type": "object",
+              "defaultValue": {}
+            },
+            "osDiskType": {
+              "type": "string",
+              "defaultValue": "Premium_LRS"
+            },
+            "acceleratedNetworking": {
+              "type": "bool",
+              "defaultValue": false
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Compute/virtualMachineScaleSets",
+              "apiVersion": "2024-07-01",
+              "name": "[parameters('vmssName')]",
+              "location": "[parameters('Location')]",
+              "tags": "[coalesce(tryGet(parameters('tagsByType'), 'Microsoft.Compute/virtualMachineScaleSets'), createObject())]",
+              "zones": "[if(parameters('useZones'), createArray('1', '2', '3'), null())]",
+              "sku": {
+                "name": "[parameters('virtualMachineSize')]",
+                "tier": "Standard",
+                "capacity": "[parameters('instanceCount')]"
+              },
+              "plan": {
+                "name": "[parameters('freebsdImage').sku]",
+                "publisher": "[parameters('freebsdImage').publisher]",
+                "product": "[parameters('freebsdImage').offer]"
+              },
+              "properties": {
+                "orchestrationMode": "Flexible",
+                "platformFaultDomainCount": 1,
+                "zoneBalance": "[if(parameters('useZones'), false(), null())]",
+                "upgradePolicy": {
+                  "mode": "Manual"
+                },
+                "virtualMachineProfile": {
+                  "priority": "[if(parameters('useSpot'), 'Spot', null())]",
+                  "evictionPolicy": "[if(parameters('useSpot'), 'Deallocate', null())]",
+                  "billingProfile": "[if(parameters('useSpot'), createObject('maxPrice', -1), null())]",
+                  "osProfile": {
+                    "computerNamePrefix": "[parameters('computerNamePrefix')]",
+                    "adminUsername": "[parameters('TempUsername')]",
+                    "adminPassword": "[parameters('TempPassword')]"
+                  },
+                  "diagnosticsProfile": {
+                    "bootDiagnostics": {
+                      "enabled": true
+                    }
+                  },
+                  "storageProfile": {
+                    "osDisk": {
+                      "createOption": "FromImage",
+                      "deleteOption": "Delete",
+                      "managedDisk": {
+                        "storageAccountType": "[parameters('osDiskType')]"
+                      }
+                    },
+                    "imageReference": {
+                      "publisher": "[parameters('freebsdImage').publisher]",
+                      "offer": "[parameters('freebsdImage').offer]",
+                      "sku": "[parameters('freebsdImage').sku]",
+                      "version": "latest"
+                    }
+                  },
+                  "networkProfile": {
+                    "networkApiVersion": "2022-11-01",
+                    "networkInterfaceConfigurations": [
+                      {
+                        "name": "[format('{0}-Untrusted-NIC', parameters('vmssName'))]",
+                        "properties": {
+                          "primary": true,
+                          "enableIPForwarding": true,
+                          "enableAcceleratedNetworking": "[parameters('acceleratedNetworking')]",
+                          "deleteOption": "Delete",
+                          "networkSecurityGroup": "[if(empty(parameters('nsgId')), null(), createObject('id', parameters('nsgId')))]",
+                          "ipConfigurations": [
+                            {
+                              "name": "ipconfig1",
+                              "properties": {
+                                "copy": [
+                                  {
+                                    "name": "loadBalancerBackendAddressPools",
+                                    "count": "[length(parameters('externalBackendPoolIds'))]",
+                                    "input": {
+                                      "id": "[parameters('externalBackendPoolIds')[copyIndex('loadBalancerBackendAddressPools')]]"
+                                    }
+                                  }
+                                ],
+                                "primary": true,
+                                "privateIPAddressVersion": "IPv4",
+                                "subnet": {
+                                  "id": "[parameters('untrustedSubnetId')]"
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "name": "[format('{0}-Trusted-NIC', parameters('vmssName'))]",
+                        "properties": {
+                          "primary": false,
+                          "enableIPForwarding": true,
+                          "enableAcceleratedNetworking": "[parameters('acceleratedNetworking')]",
+                          "deleteOption": "Delete",
+                          "networkSecurityGroup": "[if(empty(parameters('nsgId')), null(), createObject('id', parameters('nsgId')))]",
+                          "ipConfigurations": [
+                            {
+                              "name": "ipconfig1",
+                              "properties": {
+                                "primary": true,
+                                "privateIPAddressVersion": "IPv4",
+                                "subnet": {
+                                  "id": "[parameters('trustedSubnetId')]"
+                                },
+                                "loadBalancerBackendAddressPools": [
+                                  {
+                                    "id": "[parameters('internalBackendPoolId')]"
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "extensionProfile": {
+                    "extensions": [
+                      {
+                        "name": "CustomScript",
+                        "properties": {
+                          "publisher": "Microsoft.OSTCExtensions",
+                          "type": "CustomScriptForLinux",
+                          "typeHandlerVersion": "1.5",
+                          "autoUpgradeMinorVersion": false,
+                          "settings": {},
+                          "protectedSettings": {
+                            "commandToExecute": "[format('/bin/sh -c ''fetch -q \"{0}{1}\" && exec sh \"{2}\" {3}''', parameters('OPNScriptURI'), parameters('ShellScriptName'), parameters('ShellScriptName'), format('\"{0}\" \"{1}\" \"{2}\" \"VMSS\" \"{3}\" \"{4}\" \"{5}\" \"\" \"{6}\" \"\" \"\" \"\" \"{7}\" \"{8}\" \"{9}\" \"{10}\"', parameters('ShellScriptObj').OpnScriptURI, parameters('ShellScriptObj').OpnVersion, parameters('ShellScriptObj').WALinuxVersion, cidrHost(if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').TrustedSubnetName, '/')[0], split(parameters('ShellScriptObj').TrustedSubnetName, '/')[1]), '2023-05-01').addressPrefix), 0), if(not(empty(parameters('ShellScriptObj').WindowsSubnetName)), if(contains(reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01'), 'addressPrefixes'), reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefixes[0], reference(resourceId('Microsoft.Network/virtualNetworks/subnets', split(parameters('ShellScriptObj').WindowsSubnetName, '/')[0], split(parameters('ShellScriptObj').WindowsSubnetName, '/')[1]), '2023-05-01').addressPrefix), '1.1.1.1/32'), parameters('ShellScriptObj').publicIPAddress, parameters('OpnSensePasswordB64'), coalesce(tryGet(parameters('ShellScriptObj'), 'OpnConfigURI'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'RunCommand'), '1'), coalesce(tryGet(parameters('ShellScriptObj'), 'InboundDNATTarget'), ''), format('{0}{1}?{2}', reference(resourceId('Microsoft.Storage/storageAccounts', parameters('configSyncStorageAccountName')), '2023-05-01').primaryEndpoints.blob, parameters('configSyncContainerName'), listServiceSas(resourceId('Microsoft.Storage/storageAccounts', parameters('configSyncStorageAccountName')), '2023-05-01', createObject('canonicalizedResource', format('/blob/{0}/{1}', parameters('configSyncStorageAccountName'), parameters('configSyncContainerName')), 'signedResource', 'c', 'signedPermission', 'rcw', 'signedExpiry', parameters('configSyncSasExpiry'), 'signedProtocol', 'https')).serviceSasToken)))]"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ],
+          "outputs": {
+            "vmssName": {
+              "type": "string",
+              "value": "[parameters('vmssName')]"
+            },
+            "vmssId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Compute/virtualMachineScaleSets', parameters('vmssName'))]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', format('{0}-ConfigSync', parameters('virtualMachineName')))]",
+        "[resourceId('Microsoft.Resources/deployments', variables('externalLoadBalanceName'))]",
+        "[subscriptionResourceId('Microsoft.Resources/deployments', format('freebsd-terms-accept-{0}', uniqueString(resourceGroup().id, parameters('virtualMachineName'))))]",
+        "[resourceId('Microsoft.Resources/deployments', variables('internalLoadBalanceName'))]",
+        "[resourceId('Microsoft.Resources/deployments', variables('networkSecurityGroupName'))]",
+        "[resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName'))]",
+        "[resourceId('Microsoft.Resources/deployments', parameters('virtualNetworkName'))]"
+      ]
+    },
+    {
       "condition": "[equals(parameters('scenarioOption'), 'TwoNics')]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
@@ -3201,7 +3754,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "13530672393515215287"
+              "templateHash": "5257939556417759584"
             }
           },
           "parameters": {
@@ -3323,7 +3876,12 @@
             "glbScriptArgs": "[if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\" \"{2}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBTestApp'), '0')))]",
             "runCommandOff": "[equals(coalesce(tryGet(parameters('ShellScriptObj'), 'RunCommand'), '1'), '0')]",
             "configUri": "[coalesce(tryGet(parameters('ShellScriptObj'), 'OpnConfigURI'), '')]",
-            "extraScriptArgs": "[if(or(or(not(empty(variables('glbScriptArgs'))), not(empty(variables('configUri')))), variables('runCommandOff')), format('{0}{1}{2}', if(empty(variables('glbScriptArgs')), ' \"\" \"\" \"\"', variables('glbScriptArgs')), if(and(empty(variables('configUri')), not(variables('runCommandOff'))), '', format(' \"{0}\"', variables('configUri'))), if(variables('runCommandOff'), ' \"0\"', '')), '')]"
+            "inboundDnatTarget": "[coalesce(tryGet(parameters('ShellScriptObj'), 'InboundDNATTarget'), '')]",
+            "passArg15": "[not(empty(variables('inboundDnatTarget')))]",
+            "passArg14": "[or(variables('runCommandOff'), variables('passArg15'))]",
+            "passArg13": "[or(not(empty(variables('configUri'))), variables('passArg14'))]",
+            "passArg10": "[or(not(empty(variables('glbScriptArgs'))), variables('passArg13'))]",
+            "extraScriptArgs": "[format('{0}{1}{2}{3}', if(variables('passArg10'), if(empty(variables('glbScriptArgs')), ' \"\" \"\" \"\"', variables('glbScriptArgs')), ''), if(variables('passArg13'), format(' \"{0}\"', variables('configUri')), ''), if(variables('passArg14'), format(' \"{0}\"', if(variables('runCommandOff'), '0', '1')), ''), if(variables('passArg15'), format(' \"{0}\"', variables('inboundDnatTarget')), ''))]"
           },
           "resources": [
             {
@@ -3990,6 +4548,7 @@
       },
       "dependsOn": [
         "[resourceId('Microsoft.Resources/deployments', variables('VMOPNsensePrimaryName'))]",
+        "[resourceId('Microsoft.Resources/deployments', variables('scaleSetName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('VMOPNsenseSecondaryName'))]",
         "[resourceId('Microsoft.Resources/deployments', format('{0}-TwoNics', parameters('virtualMachineName')))]"
       ]
@@ -4091,6 +4650,7 @@
       },
       "dependsOn": [
         "[resourceId('Microsoft.Resources/deployments', variables('VMOPNsensePrimaryName'))]",
+        "[resourceId('Microsoft.Resources/deployments', variables('scaleSetName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('VMOPNsenseSecondaryName'))]",
         "[resourceId('Microsoft.Resources/deployments', format('{0}-TwoNics', parameters('virtualMachineName')))]"
       ]
@@ -4676,6 +5236,7 @@
       "dependsOn": [
         "[resourceId('Microsoft.Resources/deployments', variables('winvmnetworkSecurityGroupName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('VMOPNsensePrimaryName'))]",
+        "[resourceId('Microsoft.Resources/deployments', variables('scaleSetName'))]",
         "[resourceId('Microsoft.Resources/deployments', variables('VMOPNsenseSecondaryName'))]",
         "[resourceId('Microsoft.Resources/deployments', format('{0}-TwoNics', parameters('virtualMachineName')))]",
         "[resourceId('Microsoft.Resources/deployments', variables('winvmpublicipName'))]",
@@ -4692,7 +5253,7 @@
     },
     "opnSenseWebGuiUrls": {
       "type": "array",
-      "value": "[if(variables('isHAPair'), createArray(format('https://{0}:50443', if(variables('createPublicIP'), reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value, if(variables('useExistingPublicIP'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('existingPublicIPParts')[2], variables('existingPublicIPParts')[4]), 'Microsoft.Network/publicIPAddresses', variables('existingPublicIPParts')[8]), '2023-05-01').ipAddress, ''))), format('https://{0}:50444', if(variables('createPublicIP'), reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value, if(variables('useExistingPublicIP'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('existingPublicIPParts')[2], variables('existingPublicIPParts')[4]), 'Microsoft.Network/publicIPAddresses', variables('existingPublicIPParts')[8]), '2023-05-01').ipAddress, '')))), createArray(format('https://{0}', if(variables('noFirewallPublicIP'), reference(resourceId('Microsoft.Resources/deployments', format('{0}-TwoNics', parameters('virtualMachineName'))), '2025-04-01').outputs.untrustedNicIP.value, if(variables('createPublicIP'), reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value, if(variables('useExistingPublicIP'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('existingPublicIPParts')[2], variables('existingPublicIPParts')[4]), 'Microsoft.Network/publicIPAddresses', variables('existingPublicIPParts')[8]), '2023-05-01').ipAddress, ''))))))]"
+      "value": "[if(variables('useScaleSet'), map(range(0, parameters('ScaleSetInstanceCount')), lambda('i', format('https://{0}:{1}', if(variables('createPublicIP'), reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value, if(variables('useExistingPublicIP'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('existingPublicIPParts')[2], variables('existingPublicIPParts')[4]), 'Microsoft.Network/publicIPAddresses', variables('existingPublicIPParts')[8]), '2023-05-01').ipAddress, '')), add(variables('scaleSetWebGuiPortStart'), lambdaVariables('i'))))), if(variables('isHAPair'), createArray(format('https://{0}:50443', if(variables('createPublicIP'), reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value, if(variables('useExistingPublicIP'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('existingPublicIPParts')[2], variables('existingPublicIPParts')[4]), 'Microsoft.Network/publicIPAddresses', variables('existingPublicIPParts')[8]), '2023-05-01').ipAddress, ''))), format('https://{0}:50444', if(variables('createPublicIP'), reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value, if(variables('useExistingPublicIP'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('existingPublicIPParts')[2], variables('existingPublicIPParts')[4]), 'Microsoft.Network/publicIPAddresses', variables('existingPublicIPParts')[8]), '2023-05-01').ipAddress, '')))), createArray(format('https://{0}', if(variables('noFirewallPublicIP'), reference(resourceId('Microsoft.Resources/deployments', format('{0}-TwoNics', parameters('virtualMachineName'))), '2025-04-01').outputs.untrustedNicIP.value, if(variables('createPublicIP'), reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value, if(variables('useExistingPublicIP'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('existingPublicIPParts')[2], variables('existingPublicIPParts')[4]), 'Microsoft.Network/publicIPAddresses', variables('existingPublicIPParts')[8]), '2023-05-01').ipAddress, '')))))))]"
     },
     "securityReminders": {
       "type": "string",
@@ -4706,7 +5267,7 @@
       "metadata": {
         "description": "How to open the OPNsense WebGUI after the deployment, in one sentence."
       },
-      "value": "[if(variables('isHAPair'), format('Primary: https://{0}:50443, Secondary: https://{1}:50444. Sign in as root with your OPNsense password (opnsense if you did not set one).', if(variables('createPublicIP'), reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value, if(variables('useExistingPublicIP'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('existingPublicIPParts')[2], variables('existingPublicIPParts')[4]), 'Microsoft.Network/publicIPAddresses', variables('existingPublicIPParts')[8]), '2023-05-01').ipAddress, '')), if(variables('createPublicIP'), reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value, if(variables('useExistingPublicIP'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('existingPublicIPParts')[2], variables('existingPublicIPParts')[4]), 'Microsoft.Network/publicIPAddresses', variables('existingPublicIPParts')[8]), '2023-05-01').ipAddress, ''))), if(variables('noFirewallPublicIP'), format('The firewall has no public IP: from a jump box in this VNet (or a peered one), open https://{0}. Sign in as root with your OPNsense password (opnsense if you did not set one).', reference(resourceId('Microsoft.Resources/deployments', format('{0}-TwoNics', parameters('virtualMachineName'))), '2025-04-01').outputs.untrustedNicIP.value), format('Open https://{0} and sign in as root with your OPNsense password (opnsense if you did not set one).', if(variables('createPublicIP'), reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value, if(variables('useExistingPublicIP'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('existingPublicIPParts')[2], variables('existingPublicIPParts')[4]), 'Microsoft.Network/publicIPAddresses', variables('existingPublicIPParts')[8]), '2023-05-01').ipAddress, '')))))]"
+      "value": "[if(variables('useScaleSet'), format('One port per instance from https://{0}:{1}: az network lb inbound-nat-rule show -g {2} --lb-name {3} -n {4}, or the rule''s Port mapping in the portal, shows which port is which instance. A change saved on one instance reaches the others within about a minute (config sync). Sign in as root with your OPNsense password (opnsense if you did not set one).', if(variables('createPublicIP'), reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value, if(variables('useExistingPublicIP'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('existingPublicIPParts')[2], variables('existingPublicIPParts')[4]), 'Microsoft.Network/publicIPAddresses', variables('existingPublicIPParts')[8]), '2023-05-01').ipAddress, '')), variables('scaleSetWebGuiPortStart'), resourceGroup().name, variables('externalLoadBalanceName'), variables('externalLoadBalanceNatRuleScaleSetName')), if(variables('isHAPair'), format('Primary: https://{0}:50443, Secondary: https://{1}:50444. Sign in as root with your OPNsense password (opnsense if you did not set one).', if(variables('createPublicIP'), reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value, if(variables('useExistingPublicIP'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('existingPublicIPParts')[2], variables('existingPublicIPParts')[4]), 'Microsoft.Network/publicIPAddresses', variables('existingPublicIPParts')[8]), '2023-05-01').ipAddress, '')), if(variables('createPublicIP'), reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value, if(variables('useExistingPublicIP'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('existingPublicIPParts')[2], variables('existingPublicIPParts')[4]), 'Microsoft.Network/publicIPAddresses', variables('existingPublicIPParts')[8]), '2023-05-01').ipAddress, ''))), if(variables('noFirewallPublicIP'), format('The firewall has no public IP: from a jump box in this VNet (or a peered one), open https://{0}. Sign in as root with your OPNsense password (opnsense if you did not set one).', reference(resourceId('Microsoft.Resources/deployments', format('{0}-TwoNics', parameters('virtualMachineName'))), '2025-04-01').outputs.untrustedNicIP.value), format('Open https://{0} and sign in as root with your OPNsense password (opnsense if you did not set one).', if(variables('createPublicIP'), reference(resourceId('Microsoft.Resources/deployments', variables('publicIPAddressName')), '2025-04-01').outputs.publicipAddress.value, if(variables('useExistingPublicIP'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('existingPublicIPParts')[2], variables('existingPublicIPParts')[4]), 'Microsoft.Network/publicIPAddresses', variables('existingPublicIPParts')[8]), '2023-05-01').ipAddress, ''))))))]"
     },
     "setupPublicIPDeleteCommand": {
       "type": "string",
@@ -4753,6 +5314,20 @@
         "description": "Size of the OPNsense VMs (virtualMachineSize, or Standard_D2as_v5 when UseSpotInstances replaces a B-series size)."
       },
       "value": "[variables('firewallVmSize')]"
+    },
+    "scaleSetName": {
+      "type": "string",
+      "metadata": {
+        "description": "UseScaleSet only: name of the OPNsense scale set."
+      },
+      "value": "[if(variables('useScaleSet'), variables('scaleSetName'), '')]"
+    },
+    "configSyncBlob": {
+      "type": "string",
+      "metadata": {
+        "description": "UseScaleSet only: storage account and container of the shared config (config.xml; blob versions keep earlier configs)."
+      },
+      "value": "[if(variables('useScaleSet'), format('{0}/{1}/config.xml', variables('configSyncStorageName'), variables('configSyncContainerName')), '')]"
     },
     "gatewayLoadBalancerFrontendIP": {
       "type": "string",
