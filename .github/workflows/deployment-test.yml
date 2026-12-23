@@ -192,10 +192,22 @@ jobs:
           # Runs after the WebGUI check, so the firewalls have rebooted into OPNsense.
           # For every firewall: the VM is Succeeded (not stuck in Updating), the VM
           # agent is Ready and, with EnableRunCommand, az vm run-command returns
-          # opnsense-version for the deployed series.
-          OPN_VERSION=$(az deployment group show -g "$RG" -n deployment-test --query "properties.parameters.OpnVersion.value" -o tsv 2>/dev/null || true)
+          # opnsense-version for the deployed series. The GLB test app (Ubuntu) also
+          # has the VM name as prefix, but it is not a firewall.
+          # Azure returns the parameter as opnVersion (JMESPath is case-sensitive).
+          OPN_VERSION=$(az deployment group show -g "$RG" -n deployment-test --query "properties.parameters.[opnVersion, OpnVersion][?@].value | [0]" -o tsv)
+          if [ -z "$OPN_VERSION" ]; then
+            echo "::error::Could not read OpnVersion from the deployment"
+            exit 1
+          fi
+          FIREWALLS=$(az vm list -g "$RG" --query "[?starts_with(name, '$VM_NAME') && !contains(name, 'GLB-TestApp')].name" -o tsv)
+          if [ -z "$FIREWALLS" ]; then
+            echo "::error::No firewall VM found in $RG"
+            exit 1
+          fi
+          echo "Expecting OPNsense $OPN_VERSION on:" $FIREWALLS
           fail=0
-          for vm in $(az vm list -g "$RG" --query "[?starts_with(name, '$VM_NAME')].name" -o tsv); do
+          for vm in $FIREWALLS; do
             ok=""
             for i in $(seq 1 20); do
               state=$(az vm show -g "$RG" -n "$vm" --query provisioningState -o tsv)
@@ -213,7 +225,7 @@ jobs:
             out=$(timeout 600 az vm run-command invoke -g "$RG" -n "$vm" --command-id RunShellScript \
               --scripts "opnsense-version" --query "value[0].message" -o tsv 2>&1 || true)
             echo "::group::$vm run-command output"; echo "$out"; echo "::endgroup::"
-            if echo "$out" | grep -q "OPNsense $OPN_VERSION"; then
+            if echo "$out" | grep -qF "OPNsense $OPN_VERSION"; then
               echo "OK: $vm: run-command returned $(echo "$out" | grep -o "OPNsense [^ ]*")"
               echo "- $SCENARIO ($VNET_MODE VNet), $vm: run-command \`$(echo "$out" | grep -o "OPNsense [^ ]* ([^)]*)")\`" >> "$GITHUB_STEP_SUMMARY"
             else
