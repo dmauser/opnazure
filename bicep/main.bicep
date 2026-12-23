@@ -151,17 +151,6 @@ param ManagementSourceIP string = '*'
 @sys.description('Active-Active only: private IP of a server behind the firewalls (for example the Windows VM) for the example inbound DNAT. Each firewall then forwards the external load balancer\'s floating-IP rule (TCP 3389) to this IP and SNATs it to its own trusted (LAN) address, so the reply returns to the firewall that took the flow, whichever one the load balancer picked; the server sees the firewall\'s IP as the source. Empty (default) = no DNAT rule.')
 param InboundDNATTargetIP string = ''
 
-@sys.description('Active-Active only: deploy the firewalls as a Flexible virtual machine scale set of identical instances instead of the Primary/Secondary pair. No CARP/pfsync/HA sync: the internal LB keeps internal flows symmetric, InboundDNATTargetIP\'s SNAT keeps inbound flows symmetric, and every instance keeps its config in step through a blob in a storage account the template creates. WebGUI: https://<public IP>:50443 and up, one port per instance.')
-param UseScaleSet bool = false
-
-@sys.description('UseScaleSet only: number of OPNsense instances (1-100). Change it and redeploy to scale; each new instance installs OPNsense on first boot (about 10 minutes) and then pulls the shared config.')
-@minValue(1)
-@maxValue(100)
-param ScaleSetInstanceCount int = 2
-
-@sys.description('UseScaleSet only: expiry of the SAS token the instances use for the config-sync blob (ISO 8601). Default: 5 years from the deployment. Redeploy before it expires.')
-param ConfigSyncSasExpiry string = dateTimeAdd(utcNow(), 'P5Y')
-
 param Location string = resourceGroup().location
 
 @sys.description('Accept the FreeBSD marketplace image terms in this subscription as part of the deployment (same as az vm image terms accept). Requires permission to deploy at subscription scope; set to false if the terms are already accepted or you lack that permission.')
@@ -195,8 +184,6 @@ var tagTypes = [
   'Microsoft.Network/networkSecurityGroups'
   'Microsoft.Network/virtualNetworks'
   'Microsoft.Network/routeTables'
-  'Microsoft.Compute/virtualMachineScaleSets'
-  'Microsoft.Storage/storageAccounts'
 ]
 // Every resource gets deployedBy and scenario tags (overridable by Tags), so the template's resources are easy to find.
 var defaultTags = {
@@ -253,17 +240,6 @@ var useexistingvirtualNetwork = existingvirtualNetwork == 'new' ? false : true
 var isActiveActive = scenarioOption == 'Active-Active'
 var isGLB = scenarioOption == 'GatewayLoadBalancer'
 var isHAPair = isActiveActive || isGLB
-// Active-Active as a scale set instead of the Primary/Secondary pair.
-var useScaleSet = isActiveActive && UseScaleSet
-var useVMPair = isHAPair && !useScaleSet
-var scaleSetName = '${virtualMachineName}-VMSS'
-var externalLoadBalanceWebGuiBAPName = 'WebGUI'
-var externalLoadBalanceNatRuleScaleSetName = 'WebGUI'
-// Ports 50443-50542 = up to 100 instances (ScaleSetInstanceCount @maxValue).
-var scaleSetWebGuiPortStart = 50443
-var scaleSetWebGuiPortEnd = scaleSetWebGuiPortStart + 99
-var configSyncStorageName = take('opncfg${uniqueString(resourceGroup().id, virtualMachineName)}', 24)
-var configSyncContainerName = 'opnsense-config'
 var deployWindowsVM = DeployWindows && !isGLB
 var deployGLBTestApp = isGLB && DeployGLBTestApp
 var gatewayLoadBalanceName = '${virtualMachineName}-Gateway-LB'
@@ -528,15 +504,7 @@ module elb 'modules/vnet/lb.bicep' = if(isHAPair){
         }
       }
     ]
-    // Scale set: a second pool for the WebGUI NAT rule V2 (one port per instance).
-    backendAddressPools: useScaleSet ? [
-      {
-        name: externalLoadBalanceBAPName
-      }
-      {
-        name: externalLoadBalanceWebGuiBAPName
-      }
-    ] : [
+    backendAddressPools: [
       {
         name: externalLoadBalanceBAPName
       }
@@ -568,23 +536,7 @@ module elb 'modules/vnet/lb.bicep' = if(isHAPair){
         }
       }
     ]
-    inboundNatRules: useScaleSet ? [
-      {
-        name: externalLoadBalanceNatRuleScaleSetName
-        properties: {
-          frontendPortRangeStart: scaleSetWebGuiPortStart
-          frontendPortRangeEnd: scaleSetWebGuiPortEnd
-          backendPort: 443
-          protocol: 'Tcp'
-          frontendIPConfiguration: {
-            id: resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', externalLoadBalanceName, externalLoadBalanceFIPConfName)
-          }
-          backendAddressPool: {
-            id: resourceId('Microsoft.Network/loadBalancers/backendAddressPools', externalLoadBalanceName, externalLoadBalanceWebGuiBAPName)
-          }
-        }
-      }
-    ] : [
+    inboundNatRules: [
       {
         name: externalLoadBalanceNatRuleName1
         properties: {
@@ -825,7 +777,7 @@ module glbTestApp 'modules/glb/testapp.bicep' = if (deployGLBTestApp) {
 
 // Create OPNSense Active-Active (also the GatewayLoadBalancer pair)
 // Create OPNsense Secondary
-module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(useVMPair){
+module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(isHAPair){
   name: VMOPNsenseSecondaryName
   params: {
     tagsByType: tagsByType
@@ -877,7 +829,7 @@ module opnSenseSecondary 'modules/VM/opnsense.bicep' = if(useVMPair){
 }
 
 // Create OPNsense Primary
-module opnSensePrimary 'modules/VM/opnsense.bicep' = if(useVMPair){
+module opnSensePrimary 'modules/VM/opnsense.bicep' = if(isHAPair){
   name: VMOPNsensePrimaryName
   params: {
     tagsByType: tagsByType
@@ -894,7 +846,7 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(useVMPair){
       TrustedSubnetName: '${virtualNetworkName}/${useexistingvirtualNetwork ? existingTrustedSubnetName : trustedSubnetName}'
       WindowsSubnetName: deployWindowsVM ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
       publicIPAddress: fwPublicIPAddress
-      opnSenseSecondarytrustedNicIP: useVMPair ? opnSenseSecondary!.outputs.trustedNicIP : ''
+      opnSenseSecondarytrustedNicIP: isHAPair ? opnSenseSecondary!.outputs.trustedNicIP : ''
       LocalIP: isGLB ? glbAddresses!.outputs.primaryTrustedIP : ''
       GLBIP: isGLB ? glbAddresses!.outputs.glbFrontendIP : ''
       GLBTestApp: deployGLBTestApp ? '1' : '0'
@@ -922,66 +874,6 @@ module opnSensePrimary 'modules/VM/opnsense.bicep' = if(useVMPair){
   dependsOn: [
     freebsdTermsAccept
     vnet
-  ]
-}
-
-// Active-Active as a scale set (UseScaleSet): config-sync storage, then the scale set
-module configSyncStorage 'modules/storage/configsync.bicep' = if (useScaleSet) {
-  name: '${virtualMachineName}-ConfigSync'
-  params: {
-    storageAccountName: configSyncStorageName
-    containerName: configSyncContainerName
-    Location: Location
-    tags: tagsByType['Microsoft.Storage/storageAccounts']
-  }
-}
-
-module opnSenseScaleSet 'modules/VM/opnsense-vmss.bicep' = if (useScaleSet) {
-  name: scaleSetName
-  params: {
-    vmssName: scaleSetName
-    instanceCount: ScaleSetInstanceCount
-    virtualMachineSize: firewallVmSize
-    computerNamePrefix: take(virtualMachineName, 9)
-    tagsByType: tagsByType
-    osDiskType: OsDiskType
-    acceleratedNetworking: EnableAcceleratedNetworking
-    Location: Location
-    ShellScriptObj: {
-      OpnScriptURI: OpnScriptURI
-      OpnConfigURI: OpnConfigURI
-      OpnVersion: OpnVersion
-      WALinuxVersion: WALinuxVersion
-      RunCommand: EnableRunCommand ? '1' : '0'
-      TrustedSubnetName: trustedSubnetFullName
-      WindowsSubnetName: deployWindowsVM ? '${virtualNetworkName}/${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname}' : ''
-      publicIPAddress: fwPublicIPAddress
-      InboundDNATTarget: InboundDNATTargetIP
-    }
-    OpnSensePasswordB64: OpnSensePasswordB64
-    configSyncStorageAccountName: configSyncStorage!.outputs.storageAccountName
-    configSyncContainerName: configSyncStorage!.outputs.containerName
-    configSyncSasExpiry: ConfigSyncSasExpiry
-    OPNScriptURI: OpnScriptURI
-    ShellScriptName: ShellScriptName
-    TempPassword: TempPassword
-    TempUsername: TempUsername
-    freebsdImage: freebsdImage
-    trustedSubnetId: trustedSubnet.id
-    untrustedSubnetId: untrustedSubnet.id
-    useZones: UseAvailabilityZones
-    useSpot: UseSpotInstances
-    nsgId: nsgopnsense.outputs.nsgID
-    externalBackendPoolIds: [
-      elb!.outputs.backendAddressPools[0].id
-      elb!.outputs.backendAddressPools[1].id
-    ]
-    internalBackendPoolId: ilb!.outputs.backendAddressPools[0].id
-  }
-  dependsOn: [
-    freebsdTermsAccept
-    vnet
-    windowsvmsubnet
   ]
 }
 
@@ -1085,7 +977,6 @@ module nsgwinvm 'modules/vnet/nsg.bicep' = if (deployWindowsVM) {
     opnSenseSecondary
     opnSensePrimary
     opnSenseTwoNics
-    opnSenseScaleSet
   ]
 }
 
@@ -1107,7 +998,6 @@ module winvmpublicip 'modules/vnet/publicip.bicep' = if (deployWindowsVM) {
     opnSenseSecondary
     opnSensePrimary
     opnSenseTwoNics
-    opnSenseScaleSet
   ]
 }
 
@@ -1189,7 +1079,6 @@ module winvm 'modules/VM/windows11-vm.bicep' = if (deployWindowsVM) {
     opnSenseSecondary
     opnSensePrimary
     opnSenseTwoNics
-    opnSenseScaleSet
     winvmroutetableroutes
     winvmroutetablemgmt
     winvmsubnetroutetable
@@ -1198,7 +1087,7 @@ module winvm 'modules/VM/windows11-vm.bicep' = if (deployWindowsVM) {
 
 // Outputs
 output publicIPAddress string = setupOnlyPublicIP ? '' : fwPublicIPAddress
-output opnSenseWebGuiUrls array = useScaleSet ? map(range(0, ScaleSetInstanceCount), i => 'https://${fwPublicIPAddress}:${scaleSetWebGuiPortStart + i}') : isHAPair ? [
+output opnSenseWebGuiUrls array = isHAPair ? [
   'https://${fwPublicIPAddress}:50443'
   'https://${fwPublicIPAddress}:50444'
 ] : [
@@ -1208,7 +1097,7 @@ output opnSenseWebGuiUrls array = useScaleSet ? map(range(0, ScaleSetInstanceCou
 @sys.description('Security reminders for this deployment (empty when there are none).')
 output securityReminders string = trim('${OpnSensePassword == 'opnsense' ? 'The root password is the default opnsense: change it now in System > Access > Users. ' : ''}${ManagementSourceIP == '*' && !noFirewallPublicIP ? 'The WebGUI and SSH are open to the whole internet: redeploy with ManagementSourceIP set to your IP, or restrict them in the NSG ${networkSecurityGroupName}. ' : ''}')
 @sys.description('How to open the OPNsense WebGUI after the deployment, in one sentence.')
-output opnSenseWebGuiAccess string = useScaleSet ? 'One port per instance from https://${fwPublicIPAddress}:${scaleSetWebGuiPortStart}: az network lb inbound-nat-rule show -g ${resourceGroup().name} --lb-name ${externalLoadBalanceName} -n ${externalLoadBalanceNatRuleScaleSetName}, or the rule\'s Port mapping in the portal, shows which port is which instance. A change saved on one instance reaches the others within about a minute (config sync). Sign in as root with your OPNsense password (opnsense if you did not set one).' : isHAPair ? 'Primary: https://${fwPublicIPAddress}:50443, Secondary: https://${fwPublicIPAddress}:50444. Sign in as root with your OPNsense password (opnsense if you did not set one).' : noFirewallPublicIP ? 'The firewall has no public IP: from a jump box in this VNet (or a peered one), open https://${opnSenseTwoNics!.outputs.untrustedNicIP}. Sign in as root with your OPNsense password (opnsense if you did not set one).' : 'Open https://${fwPublicIPAddress} and sign in as root with your OPNsense password (opnsense if you did not set one).'
+output opnSenseWebGuiAccess string = isHAPair ? 'Primary: https://${fwPublicIPAddress}:50443, Secondary: https://${fwPublicIPAddress}:50444. Sign in as root with your OPNsense password (opnsense if you did not set one).' : noFirewallPublicIP ? 'The firewall has no public IP: from a jump box in this VNet (or a peered one), open https://${opnSenseTwoNics!.outputs.untrustedNicIP}. Sign in as root with your OPNsense password (opnsense if you did not set one).' : 'Open https://${fwPublicIPAddress} and sign in as root with your OPNsense password (opnsense if you did not set one).'
 @sys.description('PublicIPOption setupOnly only: the setup public IP is detached from the firewall but still exists (and is billed). Delete it with this command.')
 output setupPublicIPDeleteCommand string = setupOnlyPublicIP ? 'az network public-ip delete -g ${resourceGroup().name} -n ${publicIPAddressName}' : ''
 @sys.description('DeployWindows only: how the Windows VM subnet is routed.')
@@ -1222,9 +1111,5 @@ output glbTestAppUrl string = deployGLBTestApp ? glbTestApp!.outputs.url : ''
 output glbTestAppLogin string = !deployGLBTestApp ? '' : glbTestAppUsesOpnSensePassword ? 'azureuser, with the OPNsense password (OpnSensePassword). No public IP: use Serial Console or Bastion.' : 'azureuser, with a random password: the OPNsense password does not meet the Azure Linux password rules. Set one with: az vm user update -g ${resourceGroup().name} -n ${virtualMachineName}-GLB-TestApp-VM -u azureuser -p <password>'
 @sys.description('Size of the OPNsense VMs (virtualMachineSize, or Standard_D2as_v5 when UseSpotInstances replaces a B-series size).')
 output firewallVmSize string = firewallVmSize
-@sys.description('UseScaleSet only: name of the OPNsense scale set.')
-output scaleSetName string = useScaleSet ? scaleSetName : ''
-@sys.description('UseScaleSet only: storage account and container of the shared config (config.xml; blob versions keep earlier configs).')
-output configSyncBlob string = useScaleSet ? '${configSyncStorageName}/${configSyncContainerName}/config.xml' : ''
 @sys.description('GatewayLoadBalancer only: GLB frontend IP (VXLAN remote endpoint of both NVAs).')
 output gatewayLoadBalancerFrontendIP string = isGLB ? glbAddresses!.outputs.glbFrontendIP : ''

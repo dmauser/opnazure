@@ -20,7 +20,7 @@ on:
       scenario:
         description: Scenario
         type: choice
-        options: [all, TwoNics, Active-Active, Active-Active-ScaleSet, GatewayLoadBalancer]
+        options: [all, TwoNics, Active-Active, GatewayLoadBalancer]
         default: all
       vnet:
         description: VNet
@@ -49,7 +49,7 @@ jobs:
           SCENARIO: ${{ inputs.scenario || 'all' }}
           VNET: ${{ inputs.vnet || 'both' }}
         run: |
-          if [ "$SCENARIO" = all ]; then s='["TwoNics","Active-Active","Active-Active-ScaleSet","GatewayLoadBalancer"]'; else s="[\"$SCENARIO\"]"; fi
+          if [ "$SCENARIO" = all ]; then s='["TwoNics","Active-Active","GatewayLoadBalancer"]'; else s="[\"$SCENARIO\"]"; fi
           if [ "$VNET" = both ]; then v='["new","existing"]'; else v="[\"$VNET\"]"; fi
           echo "scenarios=$s" >> "$GITHUB_OUTPUT"
           echo "vnets=$v" >> "$GITHUB_OUTPUT"
