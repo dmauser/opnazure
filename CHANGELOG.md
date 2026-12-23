@@ -8,9 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **`WindowsVMRouteThroughFirewall`** (off by default; portal checkbox in the Windows management VM add-on): attaches the Windows VM's route table to its subnet, so its internet traffic goes through the firewall.
+  - **Existing VNet:** the deployment then changes `existingWindowsSubnet`: it attaches the route table and keeps the subnet's other settings. A subnet that already has a route table keeps it.
+  - **RDP:** with `ManagementSourceIP` set, a route sends traffic to it straight to the internet so RDP to the VM's public IP works from there. With `*`, RDP to the public IP does not work (the replies would go through the firewall): use Azure Bastion or an inbound DNAT through the firewalls.
+
 ### Fixed
 
 - **Active-Active: outbound internet from subnets behind the firewalls could fail on one firewall.** When the external load balancer's public IP came first on the untrusted NIC (it depends on the boot order), outbound NAT used it as source, and Azure drops those packets. The public IP is now a virtual IP on the loopback interface. Existing deployments: on the Primary, in **Interfaces › Virtual IPs › Settings**, set the `ELB-IP` entry's interface to *Loopback* and apply, sync to the Secondary (*System › High Availability › Status › Synchronize*), then reboot the firewalls one at a time: the address stays on the untrusted NIC until a reboot.
+- **Windows management VM routing.** The docs said the Windows VM's internet traffic went through the firewall, but its route table `<VM name>-WinVM-RouteTable` was never attached to its subnet: the VM used its own public IP. That stays the default, now documented, so the VM keeps working as an out-of-band jump box. Routing it through the firewall is the new option `WindowsVMRouteThroughFirewall` (above). The `windowsVmRouting` output says which applies and how to attach the route table by hand. See [Windows management VM](README.md#windows-management-vm).
 
 ## [2026.12] - 2026-12-22
 
