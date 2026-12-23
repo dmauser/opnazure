@@ -20,7 +20,7 @@ on:
   workflow_call:
     inputs:
       scenario:
-        description: TwoNics, Active-Active or GatewayLoadBalancer
+        description: TwoNics, Active-Active, Active-Active-ScaleSet (Active-Active with UseScaleSet=true, 2 instances) or GatewayLoadBalancer
         type: string
         required: true
       vnet:
@@ -123,10 +123,17 @@ jobs:
             EXTRA+=(OpnScriptURI="https://raw.githubusercontent.com/${{ github.repository }}/${SCRIPT_REF}/scripts/")
             echo "Scripts from: $SCRIPT_REF"
           fi
+          # Active-Active-ScaleSet = Active-Active with UseScaleSet (2 instances,
+          # WebGUI on 50443/50444 like the pair).
+          SCENARIO_OPTION="$SCENARIO"
+          if [ "$SCENARIO" = "Active-Active-ScaleSet" ]; then
+            SCENARIO_OPTION=Active-Active
+            EXTRA+=(UseScaleSet=true ScaleSetInstanceCount=2)
+          fi
           # Spot is never tested: the test subscription (Visual Studio/MSDN) can't create Spot VMs.
           az deployment group create -g "$RG" -n deployment-test \
             -f "$TEMPLATE" -p "@$PARAMETERS" \
-            -p scenarioOption="$SCENARIO" existingvirtualNetwork="$VNET_MODE" \
+            -p scenarioOption="$SCENARIO_OPTION" existingvirtualNetwork="$VNET_MODE" \
                virtualMachineName="$VM_NAME" virtualNetworkName="$VNET" \
                existingUntrustedSubnetName="$UNTRUSTED_SUBNET" existingTrustedSubnetName="$TRUSTED_SUBNET" \
                DeployWindows=false UseSpotInstances=false "${EXTRA[@]}" \

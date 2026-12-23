@@ -21,7 +21,7 @@
 # $1 = OPNScriptURI      Base URI for fetching config/scripts
 # $2 = OpnVersion        OPNsense version to install
 # $3 = WALinuxVersion    WALinuxAgent version to install
-# $4 = Role              VM role: Primary | Secondary | TwoNics | GLB-Primary | GLB-Secondary
+# $4 = Role              VM role: Primary | Secondary | TwoNics | GLB-Primary | GLB-Secondary | VMSS
 # $5 = TrustedGateway    Trusted subnet gateway IP (first host, computed in Bicep with cidrHost)
 # $6 = WindowsVMSubnet   Windows Management VM subnet prefix (for routing)
 # $7 = ELBVip            External Load Balancer VIP (Primary only)
@@ -37,6 +37,14 @@
 # $14 = RunCommand       1 (default) = set up Azure Run Command support (Linux binary
 #                        compatibility for the RunCommandLinux extension), 0 = skip it.
 #                        The template only passes it (and empty 10-13 before it) for 0.
+# $15 = InboundDNATTarget Primary/Secondary/VMSS only: private IP the example inbound DNAT
+#                        sends the external LB's TCP 3389 to, SNATed to the LAN address
+#                        so the reply returns to the same firewall. Empty (default) =
+#                        the example rules are removed. Passed with 10-14 before it.
+# $16 = ConfigSyncURL    VMSS only: Azure Storage container URL with a SAS token
+#                        (read, create, write). Every instance keeps its config in
+#                        step through a blob there (opnazure-configsync.sh). Empty =
+#                        no sync. Passed with 10-15 before it.
 # For GLB-Primary, $8 is the GLB-Secondary's trusted IP (HA sync peer). New
 # arguments are only ever appended, so older templates keep working.
 
@@ -58,6 +66,8 @@ case "$OPN_CONFIG_URI" in
     *) OPN_CONFIG_URI="${OPN_CONFIG_URI}/" ;;
 esac
 RUN_COMMAND="${14:-1}"
+INBOUND_DNAT_TARGET="${15:-}"
+CONFIG_SYNC_URL="${16:-}"
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 log() {
@@ -67,7 +77,7 @@ log() {
 # ── Input Validation ──────────────────────────────────────────────────────────
 if [ -z "$OPN_SCRIPT_URI" ] || [ -z "$OPN_VERSION" ] || [ -z "$WA_LINUX_VERSION" ] || [ -z "$ROLE" ]; then
     echo "ERROR: Missing required parameters."
-    echo "Usage: $0 <OPNScriptURI> <OpnVersion> <WALinuxVersion> <Primary|Secondary|TwoNics|GLB-Primary|GLB-Secondary> <TrustedGateway> <WindowsVMSubnet> [ELBVip] [SecondaryIP] [PasswordB64] [LocalIP] [GLBIP] [GLBTestApp 1|0] [RunCommand 1|0]"
+    echo "Usage: $0 <OPNScriptURI> <OpnVersion> <WALinuxVersion> <Primary|Secondary|TwoNics|GLB-Primary|GLB-Secondary|VMSS> <TrustedGateway> <WindowsVMSubnet> [ELBVip] [SecondaryIP] [PasswordB64] [LocalIP] [GLBIP] [GLBTestApp 1|0] [ConfigURI] [RunCommand 1|0] [InboundDNATTarget] [ConfigSyncURL]"
     exit 1
 fi
 
@@ -119,13 +129,19 @@ echo "$TRUSTED_GW" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || die "Invalid tr
 
 case "$ROLE" in
     Primary|Secondary|TwoNics) ;;
+    VMSS)
+        case "$CONFIG_SYNC_URL" in
+            ''|https://*\?*) ;;
+            *) die "Invalid ConfigSyncURL (argument 16): must be an https container URL with a SAS token." ;;
+        esac
+        ;;
     GLB-Primary|GLB-Secondary)
         for _ip in "$LOCAL_IP" "$GLB_IP"; do
             echo "$_ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || die "${ROLE} requires LocalIP and GLBIP (got '${_ip}')."
         done
         ;;
     *)
-        echo "ERROR: Invalid role '${ROLE}'. Must be Primary, Secondary, TwoNics, GLB-Primary or GLB-Secondary."
+        echo "ERROR: Invalid role '${ROLE}'. Must be Primary, Secondary, TwoNics, GLB-Primary, GLB-Secondary or VMSS."
         exit 1
         ;;
 esac
@@ -134,6 +150,10 @@ case "$RUN_COMMAND" in
     0|1) ;;
     *) die "Invalid RunCommand '${RUN_COMMAND}' (argument 14): must be 1 or 0." ;;
 esac
+
+if [ -n "$INBOUND_DNAT_TARGET" ]; then
+    echo "$INBOUND_DNAT_TARGET" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || die "Invalid InboundDNATTarget '${INBOUND_DNAT_TARGET}' (argument 15): must be an IPv4 address."
+fi
 
 # ── Password Handling ─────────────────────────────────────────────────────────
 # Decode base64-encoded password (passed securely via protectedSettings)
@@ -243,8 +263,19 @@ fi
 
 # Fail if any placeholder was left unreplaced in a config template
 check_placeholders() {
-    if grep -qE 'yyy\.yyy|zzz\.zzz|www\.www|xxx\.xxx|lll\.lll|rrr\.rrr' "$1"; then
+    if grep -qE 'yyy\.yyy|zzz\.zzz|www\.www|xxx\.xxx|lll\.lll|rrr\.rrr|ddd\.ddd' "$1"; then
         die "Unreplaced placeholder left in $1."
+    fi
+}
+
+# Active-Active: keep the example inbound DNAT + LAN SNAT (placeholder ddd = target)
+# when a target was given, otherwise delete the INBOUND-DNAT-EXAMPLE blocks.
+apply_inbound_dnat() {
+    if [ -n "$INBOUND_DNAT_TARGET" ]; then
+        sed -i "" "s/ddd\.ddd\.ddd\.ddd/${INBOUND_DNAT_TARGET}/g" "$1"
+        log "Inbound DNAT example: external LB TCP 3389 -> ${INBOUND_DNAT_TARGET}:3389 (tagged INBOUND_DNAT: SNAT to the LAN address)."
+    else
+        sed -i "" '/INBOUND-DNAT-EXAMPLE-BEGIN/,/INBOUND-DNAT-EXAMPLE-END/d' "$1"
     fi
 }
 
@@ -262,6 +293,7 @@ if [ "$ROLE" = "Primary" ]; then
     sed -i "" "s/<hostname>OPNsense<\/hostname>/<hostname>OPNsense-Primary<\/hostname>/" config-active-active-primary.xml
     replace_password_hash config-active-active-primary.xml "$OPN_HASH"
     replace_ha_sync_password config-active-active-primary.xml "$OPN_PASSWORD"
+    apply_inbound_dnat config-active-active-primary.xml
     check_placeholders config-active-active-primary.xml
     cp config-active-active-primary.xml /usr/local/etc/config.xml || die "Failed to install config.xml"
 
@@ -273,8 +305,44 @@ elif [ "$ROLE" = "Secondary" ]; then
     sed -i "" "s/www.www.www.www/${ELB_VIP}/" config-active-active-secondary.xml
     sed -i "" "s/<hostname>OPNsense<\/hostname>/<hostname>OPNsense-Secondary<\/hostname>/" config-active-active-secondary.xml
     replace_password_hash config-active-active-secondary.xml "$OPN_HASH"
+    apply_inbound_dnat config-active-active-secondary.xml
     check_placeholders config-active-active-secondary.xml
     cp config-active-active-secondary.xml /usr/local/etc/config.xml || die "Failed to install config.xml"
+
+elif [ "$ROLE" = "VMSS" ]; then
+    # Scale-set instance: the Secondary config, which has no per-VM values (DHCP
+    # interfaces, no HA sync), with this instance's computer name as hostname.
+    # No CARP/pfsync/XMLRPC: the internal LB and the inbound DNAT + LAN SNAT keep
+    # flows symmetric, and opnazure-configsync.sh keeps the configs in step.
+    [ -n "$ELB_VIP" ] || die "VMSS requires ELBVip."
+    VMSS_XML=config-active-active-secondary.xml
+    fetch_or_die "${OPN_CONFIG_URI}${VMSS_XML}"
+    sed -i "" "s/yyy.yyy.yyy.yyy/${TRUSTED_GW}/" "$VMSS_XML"
+    sed -i "" "s_zzz.zzz.zzz.zzz_${WINDOWS_VM_SUBNET}_" "$VMSS_XML"
+    sed -i "" "s/www.www.www.www/${ELB_VIP}/" "$VMSS_XML"
+    sed -i "" "s/<hostname>OPNsense<\/hostname>/<hostname>$(hostname -s)<\/hostname>/" "$VMSS_XML"
+    replace_password_hash "$VMSS_XML" "$OPN_HASH"
+    apply_inbound_dnat "$VMSS_XML"
+    check_placeholders "$VMSS_XML"
+    cp "$VMSS_XML" /usr/local/etc/config.xml || die "Failed to install config.xml"
+    # A new instance of a running scale set boots with the shared config, so it
+    # never takes traffic with the template's rules: when the blob already holds
+    # a config (every deployment after the first instance's first sync), use it.
+    if [ -n "$CONFIG_SYNC_URL" ]; then
+        _blob="${CONFIG_SYNC_URL%%\?*}/config.xml?${CONFIG_SYNC_URL#*\?}"
+        if fetch -q -T 60 -o shared-config.xml "$_blob" 2>/dev/null \
+            && grep -q '<opnsense>' shared-config.xml && grep -q '</opnsense>' shared-config.xml; then
+            awk -v h="$(hostname -s)" '
+                !done && /<hostname>/ { sub(/<hostname>[^<]*<\/hostname>/, "<hostname>" h "</hostname>"); done = 1 }
+                { print }
+            ' shared-config.xml > /usr/local/etc/config.xml || die "Failed to install the shared config."
+            log "Using the scale set's shared config from the config sync blob."
+            USING_SHARED_CONFIG=1
+        else
+            log "No shared config in the config sync blob yet: using the template; config sync seeds or pulls it after boot."
+        fi
+        rm -f shared-config.xml
+    fi
 
 elif [ "$ROLE" = "TwoNics" ]; then
     fetch_or_die "${OPN_CONFIG_URI}config.xml"
@@ -505,15 +573,42 @@ EOL
     chmod +x /usr/local/etc/rc.syshook.d/start/25-glb-vxlan
 fi
 
+# ── Scale-set config sync (VMSS role, ConfigSyncURL / argument 16) ───────────
+# opnazure-configsync.sh runs as a daemon from a start hook: it seeds the blob
+# from the first instance, pulls the shared config on every other one and
+# uploads changes saved on any instance (see the script's header).
+if [ "$ROLE" = "VMSS" ] && [ -n "$CONFIG_SYNC_URL" ]; then
+    log "Installing the scale-set config sync..."
+    fetch_or_die "${OPN_SCRIPT_URI}opnazure-configsync.sh"
+    command -v curl >/dev/null 2>&1 || pkg install -y curl || die "Failed to install curl."
+    mkdir -p /usr/local/opnazure /usr/local/etc/opnazure
+    install -m 0755 opnazure-configsync.sh /usr/local/opnazure/configsync.sh
+    ( umask 077; printf 'CONFIG_CONTAINER_URL="%s"\n' "$CONFIG_SYNC_URL" > /usr/local/etc/opnazure/configsync.conf )
+    cat > /usr/local/etc/rc.syshook.d/start/90-opnazure-configsync <<'EOL'
+#!/bin/sh
+# Scale-set config sync (opnazure): log in /var/log/opnazure-configsync.log
+daemon -r -P /var/run/opnazure-configsync.pid -o /var/log/opnazure-configsync.log \
+    /bin/sh /usr/local/opnazure/configsync.sh loop
+EOL
+    chmod +x /usr/local/etc/rc.syshook.d/start/90-opnazure-configsync
+fi
+
 # ── WebGUI Certificate Renewal ────────────────────────────────────────────────
 # One-time boot hook: renews the self-signed WebGUI certificate after OPNsense
 # first boots, then removes itself so it does not run on subsequent reboots.
-log "Setting up one-time WebGUI certificate renewal hook..."
-cat > /usr/local/etc/rc.syshook.d/start/94-restartwebgui <<'EOL'
+# Not for a scale-set instance that installed with the shared config: it keeps
+# the shared certificate (a new one would differ from the blob, and config sync
+# would reload the whole config at its first check to undo it).
+if [ "${USING_SHARED_CONFIG:-0}" = 1 ]; then
+    log "Keeping the shared config's WebGUI certificate."
+else
+    log "Setting up one-time WebGUI certificate renewal hook..."
+    cat > /usr/local/etc/rc.syshook.d/start/94-restartwebgui <<'EOL'
 #!/bin/sh
 configctl webgui restart renew
 rm /usr/local/etc/rc.syshook.d/start/94-restartwebgui
 EOL
-chmod +x /usr/local/etc/rc.syshook.d/start/94-restartwebgui
+    chmod +x /usr/local/etc/rc.syshook.d/start/94-restartwebgui
+fi
 
 log "OPNsense provisioning complete. System will reboot in approximately 1 minute."
