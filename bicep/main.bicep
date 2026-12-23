@@ -129,6 +129,9 @@ param WinUsername string = ''
 @secure()
 param WinPassword string = ''
 
+@sys.description('DeployWindows only: attach the route table <virtualMachineName>-WinVM-RouteTable (0.0.0.0/0 to the firewall) to the Windows VM subnet, so the VM reaches the internet through the firewall. false (default): the route table is created but not attached, the VM uses its own public IP and RDP to it works from ManagementSourceIP. true: RDP to its public IP then works only from ManagementSourceIP (it gets a route straight to the internet) and not at all with \'*\': use Azure Bastion or an inbound DNAT through the firewalls. With an existing VNet, true changes existingWindowsSubnet (a route table it already has is kept).')
+param WindowsVMRouteThroughFirewall bool = false
+
 @sys.description('Existing Windows Subnet Name. Only required when deploying Windows in an existing subnet.')
 param existingWindowsSubnet string = ''
 
@@ -275,6 +278,11 @@ var winvmroutetablename = '${virtualMachineName}-WinVM-RouteTable'
 var winvmName = '${virtualMachineName}-WinVM'
 var winvmnetworkSecurityGroupName = '${winvmName}-NSG'
 var winvmpublicipName = '${winvmName}-PublicIP'
+// ManagementSourceIP as a route prefix (a bare IPv4 address gets /32).
+var managementSourcePrefix = length(split(ManagementSourceIP, '.')) == 4 && !contains(ManagementSourceIP, '/') ? '${ManagementSourceIP}/32' : ManagementSourceIP
+// WindowsVMRouteThroughFirewall: attach the Windows route table to the Windows subnet.
+var attachWinRouteTable = deployWindowsVM && WindowsVMRouteThroughFirewall
+var addManagementRoute = attachWinRouteTable && ManagementSourceIP != '*'
 
 // Resources
 // Accept the FreeBSD marketplace terms (subscription scope): read the current
@@ -412,7 +420,14 @@ module vnet 'modules/vnet/vnet.bicep' = if(useexistingvirtualNetwork == false) {
       }
       {
         name: windowsvmsubnetname
-        properties: {
+        // With WindowsVMRouteThroughFirewall the route table is part of the VNet definition,
+        // so a redeploy of the VNet keeps it attached (and one without the option detaches it).
+        properties: attachWinRouteTable ? {
+          addressPrefix: DeployWindowsSubnet
+          routeTable: {
+            id: winvmroutetable!.outputs.routetableID
+          }
+        } : {
           addressPrefix: DeployWindowsSubnet
         }
       }
@@ -1103,13 +1118,9 @@ module winvmroutetable 'modules/vnet/routetable.bicep' = if (deployWindowsVM) {
     location: Location
     rtName: winvmroutetablename
   }
-  dependsOn: [
-    opnSenseSecondary
-    opnSensePrimary
-    opnSenseTwoNics
-    opnSenseScaleSet
-  ]
 }
+
+var winvmNextHop = !deployWindowsVM ? '' : isActiveActive ? ilb!.outputs.frontendIP.privateIPAddress : opnSenseTwoNics!.outputs.trustedNicIP
 
 module winvmroutetableroutes 'modules/vnet/routetableroutes.bicep' = if (deployWindowsVM) {
   name: '${winvmroutetablename}-default'
@@ -1118,12 +1129,46 @@ module winvmroutetableroutes 'modules/vnet/routetableroutes.bicep' = if (deployW
     routeName: 'default'
     properties: {
       nextHopType: 'VirtualAppliance'
-      nextHopIpAddress: scenarioOption == 'Active-Active' ? ilb.outputs.frontendIP.privateIPAddress : scenarioOption == 'TwoNics' ? opnSenseTwoNics.outputs.trustedNicIP : ''
+      nextHopIpAddress: winvmNextHop
       addressPrefix: '0.0.0.0/0'
     }
   }
   dependsOn: [
     winvmroutetable
+  ]
+}
+
+// The Windows VM keeps its own public IP for RDP. With 0.0.0.0/0 to the firewall the
+// RDP replies would go through the firewall (asymmetric, dropped), so traffic to
+// ManagementSourceIP goes straight to the internet. With '*' there is no such route:
+// reach the VM through Bastion or the firewall instead.
+module winvmroutetablemgmt 'modules/vnet/routetableroutes.bicep' = if (addManagementRoute) {
+  name: '${winvmroutetablename}-management'
+  params: {
+    routetableName: winvmroutetablename
+    routeName: 'management'
+    properties: {
+      nextHopType: 'Internet'
+      addressPrefix: managementSourcePrefix
+    }
+  }
+  dependsOn: [
+    winvmroutetableroutes
+  ]
+}
+
+// Existing VNet: attach the route table to the existing Windows subnet, keeping its
+// other properties. A route table the subnet already has is kept (output windowsVmRouting).
+module winvmsubnetroutetable 'modules/vnet/subnet-routetable.bicep' = if (attachWinRouteTable && useexistingvirtualNetwork) {
+  name: '${winvmroutetablename}-subnet'
+  params: {
+    subnetName: '${virtualNetworkName}/${existingWindowsSubnet}'
+    subnetProperties: windowsvmsubnet!.properties
+    routeTableId: winvmroutetable!.outputs.routetableID
+  }
+  dependsOn: [
+    winvmroutetableroutes
+    winvmroutetablemgmt
   ]
 }
 
@@ -1145,6 +1190,9 @@ module winvm 'modules/VM/windows11-vm.bicep' = if (deployWindowsVM) {
     opnSensePrimary
     opnSenseTwoNics
     opnSenseScaleSet
+    winvmroutetableroutes
+    winvmroutetablemgmt
+    winvmsubnetroutetable
   ]
 }
 
@@ -1163,6 +1211,8 @@ output securityReminders string = trim('${OpnSensePassword == 'opnsense' ? 'The 
 output opnSenseWebGuiAccess string = useScaleSet ? 'One port per instance from https://${fwPublicIPAddress}:${scaleSetWebGuiPortStart}: az network lb inbound-nat-rule show -g ${resourceGroup().name} --lb-name ${externalLoadBalanceName} -n ${externalLoadBalanceNatRuleScaleSetName}, or the rule\'s Port mapping in the portal, shows which port is which instance. A change saved on one instance reaches the others within about a minute (config sync). Sign in as root with your OPNsense password (opnsense if you did not set one).' : isHAPair ? 'Primary: https://${fwPublicIPAddress}:50443, Secondary: https://${fwPublicIPAddress}:50444. Sign in as root with your OPNsense password (opnsense if you did not set one).' : noFirewallPublicIP ? 'The firewall has no public IP: from a jump box in this VNet (or a peered one), open https://${opnSenseTwoNics!.outputs.untrustedNicIP}. Sign in as root with your OPNsense password (opnsense if you did not set one).' : 'Open https://${fwPublicIPAddress} and sign in as root with your OPNsense password (opnsense if you did not set one).'
 @sys.description('PublicIPOption setupOnly only: the setup public IP is detached from the firewall but still exists (and is billed). Delete it with this command.')
 output setupPublicIPDeleteCommand string = setupOnlyPublicIP ? 'az network public-ip delete -g ${resourceGroup().name} -n ${publicIPAddressName}' : ''
+@sys.description('DeployWindows only: how the Windows VM subnet is routed.')
+output windowsVmRouting string = !deployWindowsVM ? '' : !attachWinRouteTable ? 'The Windows VM reaches the internet through its own public IP: the route table ${winvmroutetablename} (0.0.0.0/0 to ${winvmNextHop}) is not attached to its subnet. To route it through the firewall, redeploy with WindowsVMRouteThroughFirewall=true, or attach it by hand: az network vnet subnet update -g ${resourceGroup().name} --vnet-name ${virtualNetworkName} -n ${useexistingvirtualNetwork ? existingWindowsSubnet : windowsvmsubnetname} --route-table ${winvmroutetablename}${useexistingvirtualNetwork ? '' : ' (a redeploy of this template without the option detaches it again)'}. RDP to its public IP then needs a route for your IP with next hop Internet, Azure Bastion, or an inbound DNAT through the firewalls.' : useexistingvirtualNetwork && !winvmsubnetroutetable!.outputs.attached ? 'WindowsVMRouteThroughFirewall: the Windows subnet ${existingWindowsSubnet} already had a route table (${winvmsubnetroutetable!.outputs.routeTableId}), which was kept: add a 0.0.0.0/0 route to ${winvmNextHop} (next hop Virtual appliance) to send its internet traffic through the firewall.' : 'WindowsVMRouteThroughFirewall: the Windows subnet sends 0.0.0.0/0 to the firewall (route table ${winvmroutetablename})${addManagementRoute ? ', except traffic to ${managementSourcePrefix}, so RDP to its public IP works from there' : ': RDP to its public IP does not work (the replies would go through the firewall). Redeploy with ManagementSourceIP set to your IP, or use Azure Bastion'}.'
 output trustedNextHopIP string = isActiveActive ? ilb!.outputs.frontendIP.privateIPAddress : scenarioOption == 'TwoNics' ? opnSenseTwoNics!.outputs.trustedNicIP : ''
 @sys.description('GatewayLoadBalancer only: frontend IP configuration ID to chain a consumer Standard LB frontend or VM public IP to (az network lb frontend-ip update --gateway-lb <id>).')
 output gatewayLoadBalancerFrontendId string = isGLB ? resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', gatewayLoadBalanceName, gatewayLoadBalanceFIPConfName) : ''
