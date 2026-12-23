@@ -410,7 +410,7 @@ Both deployment tests run [`deployment-test.yml`](.github/workflows/deployment-t
 
 ## Changelog
 
-What changed in each release: [CHANGELOG.md](CHANGELOG.md). Latest: **2026.12** (OPNsense 26.7 on FreeBSD 15.1, the GatewayLoadBalancer scenario, availability zones, Spot, public IP choices, Azure Run Command, a redesigned portal wizard, resource names and tags that identify each deployment, and a fix for boot loops on MANA hosts).
+What changed in each release: [CHANGELOG.md](CHANGELOG.md). Latest: **2026.12** (OPNsense 26.7 on FreeBSD 15.1, the GatewayLoadBalancer scenario, availability zones, Spot, public IP choices, Azure Run Command, a redesigned portal wizard, resource names and tags that identify each deployment, an option to route the Windows management VM through the firewall, and fixes for boot loops on MANA hosts and Active-Active outbound NAT).
 
 ## Hands-on labs
 

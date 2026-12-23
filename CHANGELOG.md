@@ -8,17 +8,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Added
-
-- **`WindowsVMRouteThroughFirewall`** (off by default; portal checkbox in the Windows management VM add-on): attaches the Windows VM's route table to its subnet, so its internet traffic goes through the firewall.
-  - **Existing VNet:** the deployment then changes `existingWindowsSubnet`: it attaches the route table and keeps the subnet's other settings. A subnet that already has a route table keeps it.
-  - **RDP:** with `ManagementSourceIP` set, a route sends traffic to it straight to the internet so RDP to the VM's public IP works from there. With `*`, RDP to the public IP does not work (the replies would go through the firewall): use Azure Bastion or an inbound DNAT through the firewalls.
-
-### Fixed
-
-- **Active-Active: outbound internet from subnets behind the firewalls could fail on one firewall.** When the external load balancer's public IP came first on the untrusted NIC (it depends on the boot order), outbound NAT used it as source, and Azure drops those packets. The public IP is now a virtual IP on the loopback interface. Existing deployments: on the Primary, in **Interfaces › Virtual IPs › Settings**, set the `ELB-IP` entry's interface to *Loopback* and apply, sync to the Secondary (*System › High Availability › Status › Synchronize*), then reboot the firewalls one at a time: the address stays on the untrusted NIC until a reboot.
-- **Windows management VM routing.** The docs said the Windows VM's internet traffic went through the firewall, but its route table `<VM name>-WinVM-RouteTable` was never attached to its subnet: the VM used its own public IP. That stays the default, now documented, so the VM keeps working as an out-of-band jump box. Routing it through the firewall is the new option `WindowsVMRouteThroughFirewall` (above). The `windowsVmRouting` output says which applies and how to attach the route table by hand. See [Windows management VM](README.md#windows-management-vm).
-
 ## [2026.12] - 2026-12-22
 
 OPNsense 26.7 on FreeBSD 15.1, a third scenario behind an Azure Gateway Load Balancer, and a redesigned portal wizard with many more deployment choices.
@@ -50,6 +39,9 @@ OPNsense 26.7 on FreeBSD 15.1, a third scenario behind an Azure Gateway Load Bal
 - **Hands-on labs:** the README links the [azure-opnsense-labs](https://github.com/dmauser/azure-opnsense-labs) step-by-step labs.
 - **CI:** the deployment tests check that every firewall's VM agent is *Ready* and that `az vm run-command` returns `opnsense-version`. The Deployment Checker has a `run-command` input to test without it.
 - **Default tags** on every resource the template creates: `deployedBy: opnazure` and `scenario` (`TwoNics`, `Active-Active` or `GatewayLoadBalancer`). Find them with `az resource list --tag deployedBy=opnazure`. Your own `Tags` can override them.
+- **`WindowsVMRouteThroughFirewall`** (off by default; portal checkbox in the Windows management VM add-on): attaches the Windows VM's route table to its subnet, so its internet traffic goes through the firewall.
+  - **Existing VNet:** the deployment then changes `existingWindowsSubnet`: it attaches the route table and keeps the subnet's other settings. A subnet that already has a route table keeps it.
+  - **RDP:** with `ManagementSourceIP` set, a route sends traffic to it straight to the internet so RDP to the VM's public IP works from there. With `*`, RDP to the public IP does not work (the replies would go through the firewall): use Azure Bastion or an inbound DNAT through the firewalls.
 
 ### Changed
 
@@ -88,6 +80,8 @@ OPNsense 26.7 on FreeBSD 15.1, a third scenario behind an Azure Gateway Load Bal
   - `dmidecode` is installed, so the agent keeps its state over the reboot instead of re-running the Custom Script extension, which then failed and left the VM *Updating* forever.
 - **GatewayLoadBalancer test app outbound access.** The test app's load balancer gets an outbound rule, so the test VM can reach the internet (through the firewalls, from the test app's public IP). Before, it had no outbound path at all.
 - **OPNsense no longer boot-loops on MANA hosts.** With accelerated networking on a host with the Microsoft Azure Network Adapter (MANA, used by Intel v6 sizes such as `Standard_D4s_v6`), FreeBSD's MANA driver made OPNsense's kernel panic at every boot, although the deployment reported success. The setup now keeps that driver from loading, so the firewall uses Azure's synthetic network interface on those hosts. Mellanox hosts keep full accelerated networking. [Known limitations](README.md#known-limitations) explains how to protect firewalls deployed before this release, which boot-loop on MANA hosts once updated to OPNsense 26.7.9 or later, and how to recover one that already does.
+- **Active-Active: outbound internet from subnets behind the firewalls could fail on one firewall.** When the external load balancer's public IP came first on the untrusted NIC (it depends on the boot order), outbound NAT used it as source, and Azure drops those packets. The public IP is now a virtual IP on the loopback interface. Existing deployments: on the Primary, in **Interfaces › Virtual IPs › Settings**, set the `ELB-IP` entry's interface to *Loopback* and apply, sync to the Secondary (*System › High Availability › Status › Synchronize*), then reboot the firewalls one at a time: the address stays on the untrusted NIC until a reboot.
+- **Windows management VM routing.** The docs said the Windows VM's internet traffic went through the firewall, but its route table `<VM name>-WinVM-RouteTable` was never attached to its subnet: the VM used its own public IP. That stays the default, now documented, so the VM keeps working as an out-of-band jump box. Routing it through the firewall is the new option `WindowsVMRouteThroughFirewall` (above). The `windowsVmRouting` output says which applies and how to attach the route table by hand. See [Windows management VM](README.md#windows-management-vm).
 
 ### Security
 
