@@ -10,7 +10,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- **Inbound DNAT example with flow symmetry** (Active-Active, `InboundDNATTargetIP`; portal: *Inbound DNAT example target* under Networking). Each firewall forwards the external load balancer's TCP 3389 rule to the given server and SNATs that traffic to its own trusted address, so replies return to the firewall that took the flow without relying on pfsync. The SNAT rule covers any port forward tagged `INBOUND_DNAT`, so publishing another service only takes a tagged Destination NAT rule. Traffic through the internal load balancer is not SNATed. See [Inbound DNAT](README.md#inbound-dnat).
 - **Active-Active as a scale set** (`UseScaleSet`, `ScaleSetInstanceCount`; portal: *Deploy as a scale set* under Firewall). The firewalls become a Flexible virtual machine scale set of 1-100 identical instances behind the same load balancers, with no CARP/pfsync; a storage account the template creates keeps their configuration in step (a change saved on one instance reaches the others within about a minute, and a new instance downloads the shared configuration while it installs, so it boots with it). WebGUI on `https://<public IP>:50443` and up, one port per instance. See [scale set](README.md#scale-set).
 - Deployment Checker: scenario `Active-Active-ScaleSet`.
 
@@ -48,6 +47,7 @@ OPNsense 26.7 on FreeBSD 15.1, a third scenario behind an Azure Gateway Load Bal
 - **`WindowsVMRouteThroughFirewall`** (off by default; portal checkbox in the Windows management VM add-on): attaches the Windows VM's route table to its subnet, so its internet traffic goes through the firewall.
   - **Existing VNet:** the deployment then changes `existingWindowsSubnet`: it attaches the route table and keeps the subnet's other settings. A subnet that already has a route table keeps it.
   - **RDP:** with `ManagementSourceIP` set, a route sends traffic to it straight to the internet so RDP to the VM's public IP works from there. With `*`, RDP to the public IP does not work (the replies would go through the firewall): use Azure Bastion or an inbound DNAT through the firewalls.
+- **Inbound DNAT example with flow symmetry** (Active-Active, `InboundDNATTargetIP`; portal: *Inbound DNAT example target* under Networking). Each firewall forwards the external load balancer's TCP 3389 rule to the given server and SNATs that traffic to its own trusted address, so replies return to the firewall that took the flow without relying on pfsync. The SNAT rule covers any port forward tagged `INBOUND_DNAT`, so publishing another service only takes a tagged Destination NAT rule. Traffic through the internal load balancer is not SNATed. See [Inbound DNAT](README.md#inbound-dnat).
 
 ### Changed
 
