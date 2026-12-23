@@ -4,8 +4,8 @@
   "metadata": {
     "_generator": {
       "name": "bicep",
-      "version": "0.49.2.45890",
-      "templateHash": "10334087362826860517"
+      "version": "0.50.24.23643",
+      "templateHash": "17831380307211959335"
     }
   },
   "parameters": {
@@ -307,6 +307,13 @@
         "description": "Source allowed to reach the OPNsense WebGUI (TCP 443) and SSH (TCP 22) from the internet, and RDP to the optional Windows VM: a public IP or CIDR, for example 203.0.113.10/32. '*' (default) allows any source."
       }
     },
+    "InboundDNATTargetIP": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Active-Active only: private IP of a server behind the firewalls (for example the Windows VM) for the example inbound DNAT. Each firewall then forwards the external load balancer's floating-IP rule (TCP 3389) to this IP and SNATs it to its own trusted (LAN) address, so the reply returns to the firewall that took the flow, whichever one the load balancer picked; the server sees the firewall's IP as the source. Empty (default) = no DNAT rule."
+      }
+    },
     "Location": {
       "type": "string",
       "defaultValue": "[resourceGroup().location]"
@@ -432,8 +439,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "17857287271775117079"
+              "version": "0.50.24.23643",
+              "templateHash": "4973509376864888661"
             }
           },
           "parameters": {
@@ -487,8 +494,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "10031953249216957679"
+              "version": "0.50.24.23643",
+              "templateHash": "17089659436400243727"
             }
           },
           "parameters": {
@@ -551,8 +558,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "17862680208610314064"
+              "version": "0.50.24.23643",
+              "templateHash": "13403179154629728650"
             }
           },
           "parameters": {
@@ -627,8 +634,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "14357829343656963062"
+              "version": "0.50.24.23643",
+              "templateHash": "11933593361589773985"
             }
           },
           "parameters": {
@@ -727,8 +734,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "13313374539510069373"
+              "version": "0.50.24.23643",
+              "templateHash": "3722295157032865851"
             }
           },
           "parameters": {
@@ -806,8 +813,51 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "8355019392888344088"
+              "version": "0.50.24.23643",
+              "templateHash": "7671811763237916605"
+            }
+          },
+          "parameters": {
+            "message": {
+              "type": "string",
+              "allowedValues": [
+                "unsupported parameter combination"
+              ]
+            }
+          },
+          "resources": [],
+          "outputs": {
+            "message": {
+              "type": "string",
+              "value": "[parameters('message')]"
+            }
+          }
+        }
+      }
+    },
+    {
+      "condition": "[and(not(empty(parameters('InboundDNATTargetIP'))), not(variables('isActiveActive')))]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "check-inbound-dnat-target",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "message": {
+            "value": "[format('InboundDNATTargetIP \"{0}\": the example inbound DNAT is only supported with Active-Active (scenarioOption is {1}).', parameters('InboundDNATTargetIP'), parameters('scenarioOption'))]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.50.24.23643",
+              "templateHash": "7671811763237916605"
             }
           },
           "parameters": {
@@ -849,8 +899,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "8355019392888344088"
+              "version": "0.50.24.23643",
+              "templateHash": "7671811763237916605"
             }
           },
           "parameters": {
@@ -978,8 +1028,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "10195956413079952263"
+              "version": "0.50.24.23643",
+              "templateHash": "5902215828795262233"
             }
           },
           "parameters": {
@@ -1162,8 +1212,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "10195956413079952263"
+              "version": "0.50.24.23643",
+              "templateHash": "5902215828795262233"
             }
           },
           "parameters": {
@@ -1281,8 +1331,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "13975604306901134726"
+              "version": "0.50.24.23643",
+              "templateHash": "6614805440474242473"
             }
           },
           "parameters": {
@@ -1426,8 +1476,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "10195956413079952263"
+              "version": "0.50.24.23643",
+              "templateHash": "5902215828795262233"
             }
           },
           "parameters": {
@@ -1559,8 +1609,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "11932061407481097203"
+              "version": "0.50.24.23643",
+              "templateHash": "6418581675143429703"
             }
           },
           "parameters": {
@@ -1608,7 +1658,7 @@
             "vnetPrefix": "[format('{0}/{1}', variables('vnetCidr').network, variables('vnetCidr').cidr)]",
             "subnetAddress": "[if(greaterOrEquals(variables('vnetCidr').cidr, 24), variables('vnetPrefix'), cidrSubnet(variables('vnetPrefix'), 24, 0))]",
             "lbName": "[format('{0}-LB', parameters('namePrefix'))]",
-            "cloudInit": "#cloud-config\nwrite_files:\n  - path: /etc/systemd/system/testapp.service\n    content: |\n      [Unit]\n      Description=OPNsense Gateway Load Balancer test app\n      After=network-online.target\n      [Service]\n      ExecStart=/usr/bin/python3 -m http.server 80 --directory /var/www/testapp\n      Restart=always\n      [Install]\n      WantedBy=multi-user.target\nruncmd:\n  - mkdir -p /var/www/testapp\n  - echo \"<html><body><h1>OPNsense Gateway Load Balancer test app</h1><p>Served by $(hostname). This request passed through the OPNsense firewalls in VXLAN.</p></body></html>\" > /var/www/testapp/index.html\n  - systemctl daemon-reload\n  - systemctl enable --now testapp.service\n"
+            "cloudInit": "#cloud-config\r\nwrite_files:\r\n  - path: /etc/systemd/system/testapp.service\r\n    content: |\r\n      [Unit]\r\n      Description=OPNsense Gateway Load Balancer test app\r\n      After=network-online.target\r\n      [Service]\r\n      ExecStart=/usr/bin/python3 -m http.server 80 --directory /var/www/testapp\r\n      Restart=always\r\n      [Install]\r\n      WantedBy=multi-user.target\r\nruncmd:\r\n  - mkdir -p /var/www/testapp\r\n  - echo \"<html><body><h1>OPNsense Gateway Load Balancer test app</h1><p>Served by $(hostname). This request passed through the OPNsense firewalls in VXLAN.</p></body></html>\" > /var/www/testapp/index.html\r\n  - systemctl daemon-reload\r\n  - systemctl enable --now testapp.service\r\n"
           },
           "resources": [
             {
@@ -1897,7 +1947,8 @@
               "opnSenseSecondarytrustedNicIP": "",
               "LocalIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.secondaryTrustedIP.value, '')]",
               "GLBIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.glbFrontendIP.value, '')]",
-              "GLBTestApp": "[if(variables('deployGLBTestApp'), '1', '0')]"
+              "GLBTestApp": "[if(variables('deployGLBTestApp'), '1', '0')]",
+              "InboundDNATTarget": "[if(variables('isActiveActive'), parameters('InboundDNATTargetIP'), '')]"
             }
           },
           "OpnSensePasswordB64": {
@@ -1951,8 +2002,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "13530672393515215287"
+              "version": "0.50.24.23643",
+              "templateHash": "14528030159630786479"
             }
           },
           "parameters": {
@@ -2074,7 +2125,12 @@
             "glbScriptArgs": "[if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\" \"{2}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBTestApp'), '0')))]",
             "runCommandOff": "[equals(coalesce(tryGet(parameters('ShellScriptObj'), 'RunCommand'), '1'), '0')]",
             "configUri": "[coalesce(tryGet(parameters('ShellScriptObj'), 'OpnConfigURI'), '')]",
-            "extraScriptArgs": "[if(or(or(not(empty(variables('glbScriptArgs'))), not(empty(variables('configUri')))), variables('runCommandOff')), format('{0}{1}{2}', if(empty(variables('glbScriptArgs')), ' \"\" \"\" \"\"', variables('glbScriptArgs')), if(and(empty(variables('configUri')), not(variables('runCommandOff'))), '', format(' \"{0}\"', variables('configUri'))), if(variables('runCommandOff'), ' \"0\"', '')), '')]"
+            "inboundDnatTarget": "[coalesce(tryGet(parameters('ShellScriptObj'), 'InboundDNATTarget'), '')]",
+            "passArg15": "[not(empty(variables('inboundDnatTarget')))]",
+            "passArg14": "[or(variables('runCommandOff'), variables('passArg15'))]",
+            "passArg13": "[or(not(empty(variables('configUri'))), variables('passArg14'))]",
+            "passArg10": "[or(not(empty(variables('glbScriptArgs'))), variables('passArg13'))]",
+            "extraScriptArgs": "[format('{0}{1}{2}{3}', if(variables('passArg10'), if(empty(variables('glbScriptArgs')), ' \"\" \"\" \"\"', variables('glbScriptArgs')), ''), if(variables('passArg13'), format(' \"{0}\"', variables('configUri')), ''), if(variables('passArg14'), format(' \"{0}\"', if(variables('runCommandOff'), '0', '1')), ''), if(variables('passArg15'), format(' \"{0}\"', variables('inboundDnatTarget')), ''))]"
           },
           "resources": [
             {
@@ -2196,8 +2252,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.49.2.45890",
-                      "templateHash": "3052120953062419357"
+                      "version": "0.50.24.23643",
+                      "templateHash": "8918217848467576759"
                     }
                   },
                   "parameters": {
@@ -2350,8 +2406,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.49.2.45890",
-                      "templateHash": "3052120953062419357"
+                      "version": "0.50.24.23643",
+                      "templateHash": "8918217848467576759"
                     }
                   },
                   "parameters": {
@@ -2524,7 +2580,8 @@
               "opnSenseSecondarytrustedNicIP": "[if(variables('isHAPair'), reference(resourceId('Microsoft.Resources/deployments', variables('VMOPNsenseSecondaryName')), '2025-04-01').outputs.trustedNicIP.value, '')]",
               "LocalIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.primaryTrustedIP.value, '')]",
               "GLBIP": "[if(variables('isGLB'), reference(resourceId('Microsoft.Resources/deployments', 'glb-addresses'), '2025-04-01').outputs.glbFrontendIP.value, '')]",
-              "GLBTestApp": "[if(variables('deployGLBTestApp'), '1', '0')]"
+              "GLBTestApp": "[if(variables('deployGLBTestApp'), '1', '0')]",
+              "InboundDNATTarget": "[if(variables('isActiveActive'), parameters('InboundDNATTargetIP'), '')]"
             }
           },
           "OpnSensePasswordB64": {
@@ -2578,8 +2635,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "13530672393515215287"
+              "version": "0.50.24.23643",
+              "templateHash": "14528030159630786479"
             }
           },
           "parameters": {
@@ -2701,7 +2758,12 @@
             "glbScriptArgs": "[if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\" \"{2}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBTestApp'), '0')))]",
             "runCommandOff": "[equals(coalesce(tryGet(parameters('ShellScriptObj'), 'RunCommand'), '1'), '0')]",
             "configUri": "[coalesce(tryGet(parameters('ShellScriptObj'), 'OpnConfigURI'), '')]",
-            "extraScriptArgs": "[if(or(or(not(empty(variables('glbScriptArgs'))), not(empty(variables('configUri')))), variables('runCommandOff')), format('{0}{1}{2}', if(empty(variables('glbScriptArgs')), ' \"\" \"\" \"\"', variables('glbScriptArgs')), if(and(empty(variables('configUri')), not(variables('runCommandOff'))), '', format(' \"{0}\"', variables('configUri'))), if(variables('runCommandOff'), ' \"0\"', '')), '')]"
+            "inboundDnatTarget": "[coalesce(tryGet(parameters('ShellScriptObj'), 'InboundDNATTarget'), '')]",
+            "passArg15": "[not(empty(variables('inboundDnatTarget')))]",
+            "passArg14": "[or(variables('runCommandOff'), variables('passArg15'))]",
+            "passArg13": "[or(not(empty(variables('configUri'))), variables('passArg14'))]",
+            "passArg10": "[or(not(empty(variables('glbScriptArgs'))), variables('passArg13'))]",
+            "extraScriptArgs": "[format('{0}{1}{2}{3}', if(variables('passArg10'), if(empty(variables('glbScriptArgs')), ' \"\" \"\" \"\"', variables('glbScriptArgs')), ''), if(variables('passArg13'), format(' \"{0}\"', variables('configUri')), ''), if(variables('passArg14'), format(' \"{0}\"', if(variables('runCommandOff'), '0', '1')), ''), if(variables('passArg15'), format(' \"{0}\"', variables('inboundDnatTarget')), ''))]"
           },
           "resources": [
             {
@@ -2823,8 +2885,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.49.2.45890",
-                      "templateHash": "3052120953062419357"
+                      "version": "0.50.24.23643",
+                      "templateHash": "8918217848467576759"
                     }
                   },
                   "parameters": {
@@ -2977,8 +3039,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.49.2.45890",
-                      "templateHash": "3052120953062419357"
+                      "version": "0.50.24.23643",
+                      "templateHash": "8918217848467576759"
                     }
                   },
                   "parameters": {
@@ -3200,8 +3262,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "13530672393515215287"
+              "version": "0.50.24.23643",
+              "templateHash": "14528030159630786479"
             }
           },
           "parameters": {
@@ -3323,7 +3385,12 @@
             "glbScriptArgs": "[if(empty(coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), '')), '', format(' \"{0}\" \"{1}\" \"{2}\"', coalesce(tryGet(parameters('ShellScriptObj'), 'LocalIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBIP'), ''), coalesce(tryGet(parameters('ShellScriptObj'), 'GLBTestApp'), '0')))]",
             "runCommandOff": "[equals(coalesce(tryGet(parameters('ShellScriptObj'), 'RunCommand'), '1'), '0')]",
             "configUri": "[coalesce(tryGet(parameters('ShellScriptObj'), 'OpnConfigURI'), '')]",
-            "extraScriptArgs": "[if(or(or(not(empty(variables('glbScriptArgs'))), not(empty(variables('configUri')))), variables('runCommandOff')), format('{0}{1}{2}', if(empty(variables('glbScriptArgs')), ' \"\" \"\" \"\"', variables('glbScriptArgs')), if(and(empty(variables('configUri')), not(variables('runCommandOff'))), '', format(' \"{0}\"', variables('configUri'))), if(variables('runCommandOff'), ' \"0\"', '')), '')]"
+            "inboundDnatTarget": "[coalesce(tryGet(parameters('ShellScriptObj'), 'InboundDNATTarget'), '')]",
+            "passArg15": "[not(empty(variables('inboundDnatTarget')))]",
+            "passArg14": "[or(variables('runCommandOff'), variables('passArg15'))]",
+            "passArg13": "[or(not(empty(variables('configUri'))), variables('passArg14'))]",
+            "passArg10": "[or(not(empty(variables('glbScriptArgs'))), variables('passArg13'))]",
+            "extraScriptArgs": "[format('{0}{1}{2}{3}', if(variables('passArg10'), if(empty(variables('glbScriptArgs')), ' \"\" \"\" \"\"', variables('glbScriptArgs')), ''), if(variables('passArg13'), format(' \"{0}\"', variables('configUri')), ''), if(variables('passArg14'), format(' \"{0}\"', if(variables('runCommandOff'), '0', '1')), ''), if(variables('passArg15'), format(' \"{0}\"', variables('inboundDnatTarget')), ''))]"
           },
           "resources": [
             {
@@ -3445,8 +3512,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.49.2.45890",
-                      "templateHash": "3052120953062419357"
+                      "version": "0.50.24.23643",
+                      "templateHash": "8918217848467576759"
                     }
                   },
                   "parameters": {
@@ -3599,8 +3666,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.49.2.45890",
-                      "templateHash": "3052120953062419357"
+                      "version": "0.50.24.23643",
+                      "templateHash": "8918217848467576759"
                     }
                   },
                   "parameters": {
@@ -3774,8 +3841,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "3052120953062419357"
+              "version": "0.50.24.23643",
+              "templateHash": "8918217848467576759"
             }
           },
           "parameters": {
@@ -3944,8 +4011,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "17862680208610314064"
+              "version": "0.50.24.23643",
+              "templateHash": "13403179154629728650"
             }
           },
           "parameters": {
@@ -4032,8 +4099,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "13313374539510069373"
+              "version": "0.50.24.23643",
+              "templateHash": "3722295157032865851"
             }
           },
           "parameters": {
@@ -4122,8 +4189,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "17773055684389605982"
+              "version": "0.50.24.23643",
+              "templateHash": "6984440182080369769"
             }
           },
           "parameters": {
@@ -4191,8 +4258,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "12128720787495919723"
+              "version": "0.50.24.23643",
+              "templateHash": "2006255292103069532"
             }
           },
           "parameters": {
@@ -4252,8 +4319,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "12128720787495919723"
+              "version": "0.50.24.23643",
+              "templateHash": "2006255292103069532"
             }
           },
           "parameters": {
@@ -4308,8 +4375,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "5055214180916227070"
+              "version": "0.50.24.23643",
+              "templateHash": "6925717946290895201"
             }
           },
           "parameters": {
@@ -4422,8 +4489,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.49.2.45890",
-              "templateHash": "2483053034920675930"
+              "version": "0.50.24.23643",
+              "templateHash": "5691965046996129906"
             }
           },
           "parameters": {
@@ -4555,8 +4622,8 @@
                   "metadata": {
                     "_generator": {
                       "name": "bicep",
-                      "version": "0.49.2.45890",
-                      "templateHash": "3052120953062419357"
+                      "version": "0.50.24.23643",
+                      "templateHash": "8918217848467576759"
                     }
                   },
                   "parameters": {
