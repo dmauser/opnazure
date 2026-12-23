@@ -73,5 +73,6 @@ jobs:
       script-ref: ${{ github.head_ref || github.ref_name }}
       rg-prefix: opnazure-check
       purpose-tag: opnazure-ci-test
-      enable-run-command: ${{ inputs.run-command != false }}
+      # On unless the box is unticked (other events have no inputs: empty == false).
+      enable-run-command: ${{ github.event_name != 'workflow_dispatch' || inputs.run-command }}
     secrets: inherit
